@@ -207,3 +207,34 @@ def test_promote_report():
     assert "826 銘柄から" in md and "**1 銘柄**" in md and "| 8508 Ｊトラスト | 1,000 |" in md
     assert "60点以上なら監視を続け" in md
     assert "基準を満たす銘柄なし" in promote.build([], pd.Timestamp("2026-11-28"), 10)
+
+
+def test_golden_cross_state_before_and_after():
+    from screener import golden
+
+    idx = pd.bdate_range("2026-01-01", periods=10)
+    sig = pd.Series(-10.0, index=idx)
+    # MACD がシグナルの下から近づいている（差 -4, -3, -2, -1 → あと1日）
+    line = pd.Series([-20, -20, -20, -20, -20, -20, -14, -13, -12, -11.0], index=idx)
+    state, days = golden.cross_state(line, sig)
+    assert state == "あと約1日でクロス" and 0 < days <= 1
+    # 差が縮んでいなければ拾わない
+    assert golden.cross_state(pd.Series(-14.0, index=idx), sig) is None
+    # 昨日クロスした直後
+    line2 = pd.Series([-20, -20, -20, -20, -20, -20, -13, -12, -9, -8.0], index=idx)
+    assert golden.cross_state(line2, sig)[0] == "1日前にクロス"
+    # プラス圏のクロスは拾わない
+    assert golden.cross_state(line2 + 30, sig + 30) is None
+
+
+def test_golden_bar_checks_volume_and_candles():
+    from screener import golden
+
+    idx = pd.bdate_range("2026-06-01", periods=80)
+    close = pd.Series(1000.0, index=idx)
+    rng = np.r_[np.full(75, 40.0), np.full(5, 10.0)]  # 直近5日だけ値幅が小さい
+    df = pd.DataFrame({"High": close + rng / 2, "Low": close - rng / 2, "Close": close, "Volume": 300_000.0}, index=idx)
+    assert golden.bar_checks(df) is None  # 100万株を超えた日がない
+    df.iloc[-30, df.columns.get_loc("Volume")] = 1_500_000.0
+    r = golden.bar_checks(df)
+    assert r is not None and r["candle_ratio"] < 0.8 and r["max_volume"] == 1_500_000.0
