@@ -227,17 +227,27 @@ def test_golden_cross_state_before_and_after():
     assert golden.cross_state(line2 + 30, sig + 30) is None
 
 
-def test_golden_bar_checks_volume_and_candles():
+def test_golden_bar_parts_volume_and_candles():
     from screener import golden
 
     idx = pd.bdate_range("2026-06-01", periods=80)
     close = pd.Series(1000.0, index=idx)
     rng = np.r_[np.full(75, 40.0), np.full(5, 10.0)]  # 直近5日だけ値幅が小さい
     df = pd.DataFrame({"High": close + rng / 2, "Low": close - rng / 2, "Close": close, "Volume": 300_000.0}, index=idx)
-    assert golden.bar_checks(df) is None  # 100万株を超えた日がない
+    assert golden.bar_parts(df, 1.0) is None  # 100万株を超えた日がない
     df.iloc[-30, df.columns.get_loc("Volume")] = 1_500_000.0
-    r = golden.bar_checks(df)
-    assert r is not None and r["candle_ratio"] < 0.8 and r["max_volume"] == 1_500_000.0
+    r = golden.bar_parts(df, 1.0)
+    assert r["candle"] == 1.0 and r["candle_ratio"] < 0.8 and r["max_volume"] == 1_500_000.0
+    assert golden.bar_parts(df, 0.5)["candle"] == 0.5  # 終値が EMA20 から離れていれば減る
+
+
+def test_golden_score_weights_and_partial_credit():
+    from screener import golden
+
+    assert golden.score({k: 1.0 for k in golden.WEIGHTS}) == 100
+    assert golden.score({"ema": 1.0, "candle": 1.0}) == 60  # ①② が重い
+    assert golden._lin(0.03, 0.03, 0.06) == 1 and golden._lin(0.045, 0.03, 0.06) == 0.5 and golden._lin(0.07, 0.03, 0.06) == 0
+    assert [golden.mark(p) for p in (1, 0.7, 0.2, 0)] == ["◎", "○", "△", "×"]
 
 def test_fresh_bars_refetches_then_drops_stale(monkeypatch):
     import screener.__main__ as m
@@ -257,3 +267,10 @@ def test_fresh_bars_refetches_then_drops_stale(monkeypatch):
     bars = m.fresh_bars(["A", "B", "C"], day, retries=2)
     assert sorted(bars) == ["A", "C"]
     assert calls[1] == ["A", "B"] and calls[2] == ["B"]
+
+
+def test_golden_settled_day_skips_intraday_bar():
+    from screener import golden
+
+    assert golden.settled_day(pd.Timestamp("2026-11-30 12:33")) == pd.Timestamp("2026-11-29")
+    assert golden.settled_day(pd.Timestamp("2026-11-30 19:00")) == pd.Timestamp("2026-11-30")
