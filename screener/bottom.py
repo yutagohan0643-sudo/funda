@@ -253,6 +253,9 @@ def main() -> int:
     jp = names.get([h.code for h in a + b + a_near], log=log)
     for h in a + b + a_near:
         h.name = jp.get(h.code, h.name)
+    from .core import NOT_STOCK
+
+    a, b, a_near = ([h for h in rows if not any(w in h.name for w in NOT_STOCK)] for rows in (a, b, a_near))  # REIT など
     for rows in (a, a_near):
         rows.sort(key=lambda h: (-h.detail["streak"], h.detail["vol_ratio"]))
     b.sort(key=lambda h: -h.detail["spike"])

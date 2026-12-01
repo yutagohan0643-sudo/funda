@@ -276,6 +276,9 @@ def main() -> int:
                              score=score(parts), parts=parts, ema_spread=r["ema_spread"], candle_ratio=b["candle_ratio"],
                              near_ema20=r["near_ema20"], macd_state=r["macd_state"], bb_pctl=r["bb_pctl"],
                              max_volume=b["max_volume"], buy_ratio=float(uni.loc[code, "buy_ratio"])))
+    from .core import NOT_STOCK
+
+    ranked = [g for g in ranked if not any(w in g.name for w in NOT_STOCK)]  # REIT・インフラファンドなど
     ranked.sort(key=lambda g: -g.score)
     OUT.write_text(build(ranked, now, day, len(closes)), encoding="utf-8")
     hist = Path("data/screener")

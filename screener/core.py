@@ -28,7 +28,7 @@ BB_SIGMA = 3.0  # この σ の下限に安値がタッチしたら「下げす�
 SUB_SIGMA = 2.0  # 予備軍: この σ にはタッチしたが BB_SIGMA には届かなかった銘柄も別のファイルに出す
 PRE_MARGIN = 1.0  # 一次ふるい: 終値が -(BB_SIGMA - 1.0)σ 以下まで来た銘柄だけ日足を詳しく見る（長い下ヒゲでのタッチも拾う。0.5 では取りこぼした）
 LOOKBACK = 1  # 直近この営業日数のうちにタッチした銘柄を拾う（1 = 最新の日だけ）
-NOT_STOCK = ("Investment Corporation", "Infrastructure Fund", "REIT")  # 名前にこれを含むものは外す
+NOT_STOCK = ("Investment Corporation", "Infrastructure Fund", "REIT", "投資法人", "インフラファンド", "インフラ投資")  # 名前にこれを含むものは外す
 MIN_TURNOVER = 10_000_000  # 直近20日の平均売買代金がこれ未満（1000万円）の銘柄は、売買しにくいので外す
 
 # ---- 致命的なファンダの基準値（どれか1つでも当てはまれば外す） ----
