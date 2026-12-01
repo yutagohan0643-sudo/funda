@@ -300,19 +300,25 @@ def test_bottom_is_bottom():
     assert bottom.is_bottom(back) is None
 
 
-def test_bottom_quiet_rally():
+def test_bottom_rally_after_bottom():
     from screener import bottom
 
     df = _bottom_bars()
-    assert bottom.quiet_rally(df) is None  # もともと毎日陽線の銘柄は「急に陽線が続き始めた」ではない
-    df = _bottom_bars()
     df["Open"] = df["Close"] * 1.001  # ふだんは陰線
-    for k in range(1, 5):  # 最新の4日は陽線、出来高はそのまま
-        df.iloc[-k, df.columns.get_loc("Open")] = df["Close"].iloc[-k] * 0.997
-    r = bottom.quiet_rally(df)
-    assert r is not None and r["streak"] == 4 and r["vol_ratio"] <= 1.5
-    df.iloc[-3:, df.columns.get_loc("Volume")] = 3_000_000.0  # 出来高が増えたら A ではない
-    assert bottom.quiet_rally(df) is None
+    assert bottom.rally_after_bottom(df) is None
+    # 10日前に底をつけ、最新の4日は陽線で上げている
+    low_i = len(df) - 10
+    df.iloc[low_i, df.columns.get_loc("Low")] = 900.0
+    for k in range(1, 5):
+        c = 1000.0 + 10 * (5 - k)
+        df.iloc[-k, df.columns.get_loc("Close")] = c
+        df.iloc[-k, df.columns.get_loc("Open")] = c * 0.99
+    r = bottom.rally_after_bottom(df)
+    assert r is not None and r["streak"] == 4 and r["bottom_day"] == df.index[low_i] and r["from_bottom"] > 0
+    # 底が古い（60日の安値が15日より前）なら対象外
+    df.iloc[low_i, df.columns.get_loc("Low")] = df["Low"].iloc[low_i - 1]
+    df.iloc[len(df) - 40, df.columns.get_loc("Low")] = 850.0
+    assert bottom.rally_after_bottom(df) is None
 
 
 def test_bottom_silent_volume():
@@ -325,18 +331,6 @@ def test_bottom_silent_volume():
     assert r is not None and r["spike"] >= 3 and abs(r["move"]) <= 0.03
     df.iloc[-1, df.columns.get_loc("Close")] = 1100.0  # 値も動いたら B ではない
     assert bottom.silent_volume(df) is None
-
-
-def test_bottom_quiet_rally_near_misses():
-    from screener import bottom
-
-    df = _bottom_bars()
-    df["Open"] = df["Close"] * 1.001
-    for k in range(1, 5):
-        df.iloc[-k, df.columns.get_loc("Open")] = df["Close"].iloc[-k] * 0.997
-    df.iloc[-25:-5, df.columns.get_loc("Volume")] = 400_000.0 * 1.9  # 出来高は中央値の76%（70%は超え、85%以内）
-    assert bottom.quiet_rally(df) is None
-    assert bottom.quiet_rally(df, near=True)["streak"] == 4
 
 
 def test_latest_day_uses_day_most_stocks_have():
