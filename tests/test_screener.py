@@ -315,6 +315,10 @@ def test_bottom_rally_after_bottom():
         df.iloc[-k, df.columns.get_loc("Open")] = c * 0.99
     r = bottom.rally_after_bottom(df)
     assert r is not None and r["streak"] == 4 and r["bottom_day"] == df.index[low_i] and r["from_bottom"] > 0
+    assert r["dry"] < 0.8  # _bottom_bars は直近40日の出来高が1年の中央値の3割
+    busy = df.copy()
+    busy.iloc[-30:-4, busy.columns.get_loc("Volume")] = 1_000_000.0  # 陽線の前に出来高が枯れていなければ対象外
+    assert bottom.rally_after_bottom(busy) is None
     # 底が古い（60日の安値が15日より前）なら対象外
     df.iloc[low_i, df.columns.get_loc("Low")] = df["Low"].iloc[low_i - 1]
     df.iloc[len(df) - 40, df.columns.get_loc("Low")] = 850.0

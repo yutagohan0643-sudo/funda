@@ -6,6 +6,7 @@
 A. 底打ちして陽線連発
   - 底打ち: 直近60日の安値をつけたのが直近15営業日以内で、今の終値はその安値より上
   - 陽線連発: 最新の日まで陽線（終値 > 始値）が3日以上続いている
+  - 出来高の枯渇: 陽線が続き始める前の20日の平均出来高が、1年の1日の出来高の中央値の80%以下
 
 B. 出来高だけ急増（値動きは変わらないのに、出来高が急に増えた）
   - 直近3日のどこかで、出来高が直前20日の平均の3倍以上
@@ -36,6 +37,8 @@ MA_SLOPE_DAYS = 20  # この営業日数前より下がっている（下向き�
 A_LOW_DAYS = 60  # この期間の安値を「底」とする
 A_LOW_RECENT = 15  # 底をつけたのがこの営業日数以内（最近底を打った）
 A_STREAK = 3  # 最新の日まで陽線がこの日数以上続く
+A_DRY_DAYS = 20  # 陽線が続き始める前のこの日数の平均出来高が
+A_DRY_VOL = 0.80  # 1年の1日の出来高の中央値のこの倍率以下（出来高が枯れている）
 
 # ---- B. 出来高だけ急増 ----
 B_RECENT = 3  # 直近の期間
@@ -102,10 +105,15 @@ def rally_after_bottom(df: pd.DataFrame) -> dict | None:
         streak += 1
     if streak < A_STREAK:
         return None
-    start = df["Close"].iloc[-min(streak, len(df) - 1) - 1]
-    vol_ratio = df["Volume"].tail(streak).mean() / df["Volume"].iloc[-streak - 20:-streak].mean()
+    streak = min(streak, len(df) - A_DRY_DAYS - 1)
+    before = df["Volume"].iloc[-streak - A_DRY_DAYS:-streak].mean()
+    year_med = df["Volume"].tail(YEAR).median()
+    if not (year_med > 0 and before <= A_DRY_VOL * year_med):  # 出来高が枯れていない
+        return None
+    start = df["Close"].iloc[-streak - 1]
     return dict(streak=streak, gain=float(df["Close"].iloc[-1] / start - 1), bottom_day=low_day,
-                from_bottom=float(df["Close"].iloc[-1] / low - 1), vol_ratio=float(vol_ratio))
+                from_bottom=float(df["Close"].iloc[-1] / low - 1), dry=float(before / year_med),
+                vol_ratio=float(df["Volume"].tail(streak).mean() / before) if before > 0 else float("inf"))
 
 
 def silent_volume(df: pd.DataFrame) -> dict | None:
@@ -131,13 +139,13 @@ def silent_volume(df: pd.DataFrame) -> dict | None:
 
 
 def _a_table(rows: list[Hit]) -> list[str]:
-    lines = ["| 銘柄 | 終値 | 陽線の連続 | その間の上昇 | 底の日 | 底から | 陽線の間の出来高（その前20日比） "
+    lines = ["| 銘柄 | 終値 | 陽線の連続 | その間の上昇 | 底の日 | 底から | 陽線の前20日の出来高（1年の中央値比） | 陽線の間の出来高（その前20日比） "
              "| 60日線の傾き（20日で） | 1年の高値から | 売買代金（60日平均） | 買残/上場 |",
-             "|---|--:|--:|--:|---|--:|--:|--:|--:|--:|--:|"]
+             "|---|--:|--:|--:|---|--:|--:|--:|--:|--:|--:|--:|"]
     for h in rows:
         d = h.detail
         lines.append(f"| {h.code} {h.name} | {h.close:,.0f} | {d['streak']}日 | {d['gain']:+.1%} | {d['bottom_day']:%m/%d} "
-                     f"| {d['from_bottom']:+.1%} | {d['vol_ratio']:.1f}倍 | {h.ma_slope:+.1%} | {h.from_high:+.0%} "
+                     f"| {d['from_bottom']:+.1%} | {d['dry']:.0%} | {d['vol_ratio']:.1f}倍 | {h.ma_slope:+.1%} | {h.from_high:+.0%} "
                      f"| {h.turnover / 1e8:,.2f}億円 | {_ratio(h.buy_ratio)} |")
     return lines
 
@@ -151,7 +159,7 @@ def build(a: list[Hit], b: list[Hit], now: pd.Timestamp, day: pd.Timestamp, scan
         "",
         f"## A. 底打ちして陽線連発（{len(a)} 銘柄）",
         "",
-        "下げ続けたあと最近底をつけ、そこから陽線が続いている。陽線が長く続いている順。",
+        "下げ続けて出来高も枯れたあと最近底をつけ、そこから陽線が続いている。陽線が長く続いている順。",
         "",
     ]
     lines += _a_table(a) if a else ["なし"]
@@ -181,7 +189,8 @@ def build(a: list[Hit], b: list[Hit], now: pd.Timestamp, day: pd.Timestamp, scan
         f"- **下げ続けている**: 終値が1年の高値から{FROM_HIGH:.0%}以上下で、{MA_DAYS}日線が{MA_SLOPE_DAYS}営業日前より低い（下向き）。"
         "1年の安値の近くである必要はない",
         f"- **A. 底打ちして陽線連発**: 直近{A_LOW_DAYS}日の安値をつけたのが直近{A_LOW_RECENT}営業日以内で、今の終値はその安値より上（底打ち）。"
-        f"最新の日まで陽線（終値 > 始値）が{A_STREAK}日以上続いている",
+        f"最新の日まで陽線（終値 > 始値）が{A_STREAK}日以上続いている。陽線が続き始める前の{A_DRY_DAYS}日の平均出来高が、"
+        f"1年の1日の出来高の中央値の{A_DRY_VOL:.0%}以下（出来高が枯れている）",
         f"- **B. 出来高だけ急増**: 直近{B_RECENT}日のどこかで、出来高が直前{B_BASE}日の平均の{B_SPIKE:g}倍以上。"
         f"直近{B_RECENT}日の騰落は ±{B_MOVE:.0%}以内で、その日の値幅はふだんの{B_RANGE:g}倍以下・実体は{B_BODY:.0%}以下（値は動いていない）",
         f"- 直近60日の平均売買代金が{MIN_TURNOVER / 1e4:,.0f}万円未満の銘柄は外す",
