@@ -337,3 +337,12 @@ def test_bottom_quiet_rally_near_misses():
     df.iloc[-25:-5, df.columns.get_loc("Volume")] = 400_000.0 * 1.9  # 出来高は中央値の76%（70%は超え、85%以内）
     assert bottom.quiet_rally(df) is None
     assert bottom.quiet_rally(df, near=True)["streak"] == 4
+
+
+def test_latest_day_uses_day_most_stocks_have():
+    from screener.__main__ import latest_day
+
+    old = pd.Series([1.0], index=pd.to_datetime(["2026-11-30"]))
+    new = pd.Series([1.0], index=pd.to_datetime(["2026-12-01"]))
+    assert latest_day({"a": old, "b": old, "c": old, "d": new}) == pd.Timestamp("2026-11-30")
+    assert latest_day({"a": old, "b": new, "c": new}) == pd.Timestamp("2026-12-01")

@@ -226,7 +226,7 @@ def _ratio(v: float) -> str:
 
 def main() -> int:
     from . import names, store
-    from .__main__ import fresh_bars, log, spark_closes, universe
+    from .__main__ import fresh_bars, latest_day, log, spark_closes, universe
     from .golden import settled_day
 
     now = pd.Timestamp.now(tz="Asia/Tokyo").tz_localize(None)
@@ -234,8 +234,9 @@ def main() -> int:
     closes = spark_closes(list(uni.index), rng="1y")
     cutoff = settled_day(now)
     closes = {k: c[c.index <= cutoff] for k, c in closes.items()}
-    day = max(c.index[-1] for c in closes.values() if len(c))
-    bottoms = {k: r for k, c in closes.items() if len(c) and c.index[-1] == day and (r := is_bottom(c))}
+    day = latest_day(closes)
+    closes = {k: c[c.index <= day] for k, c in closes.items()}  # 全銘柄を同じ日までにそろえる
+    bottoms = {k: r for k, c in closes.items() if len(c) and c.index[-1] >= day and (r := is_bottom(c))}
     log(f"大底の異常: 下げ続けている {len(bottoms):,} 銘柄の日足を確かめる")
     bars = {k: df[df.index <= day] for k, df in fresh_bars(list(bottoms), day).items()}
     a, b, a_near = [], [], []
