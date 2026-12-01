@@ -291,6 +291,13 @@ def test_bottom_is_bottom():
     df = _bottom_bars()
     assert bottom.is_bottom(df["Close"]) is not None
     assert bottom.is_bottom(pd.Series(np.linspace(1000, 2000, 300))) is None  # 上げてきた銘柄は大底ではない
+    # 1年の安値から離れていても、高値から25%以上下で60日線が下向きなら対象
+    mid = pd.Series(np.linspace(2000, 1300, 300))
+    mid.iloc[50] = 900.0  # 1年の安値は前の急落の日（今は安値から+44%）
+    assert bottom.is_bottom(mid) is not None
+    # 戻してきて60日線が上向きなら対象外
+    back = pd.Series(np.r_[np.linspace(2000, 800, 200), np.linspace(800, 1300, 100)])
+    assert bottom.is_bottom(back) is None
 
 
 def test_bottom_quiet_rally():

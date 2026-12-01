@@ -1,7 +1,7 @@
-"""大底の異常：底で眠っていた銘柄に起きた「いつもと違う動き」を2つの型で探す。
+"""大底の異常：下げ続けて眠っていた銘柄に起きた「いつもと違う動き」を2つの型で探す。
 
-大底（両方の型に共通）
-  終値が1年の安値から15%以内で、1年の高値から30%以上下にある
+下げ続けている（両方の型に共通）
+  終値が1年の高値から25%以上下にあり、60日線が下向き（20営業日前より低い）。1年の安値の近くである必要はない
 
 A. 静かな陽線連発（出来高は増えていないのに、陽線が続き始めた）
   - 眠っていた: 直前20日（直近5日より前）の平均出来高が、1年の1日の出来高の中央値の70%以下（出来高が底）で、
@@ -17,7 +17,7 @@ B. 出来高だけ急増（値動きは変わらないのに、出来高が急�
 
 絞り込み: 直近60日の平均売買代金が500万円以上（売買がほぼない銘柄は外す）
 
-流れ: Yahoo の spark で全銘柄の終値（1年分）をまとめて取り、大底の銘柄だけ日足（始値・高値・安値・出来高）を取って A・B を確かめる。
+流れ: Yahoo の spark で全銘柄の終値（1年分）をまとめて取り、下げ続けている銘柄だけ日足（始値・高値・安値・出来高）を取って A・B を確かめる。
 結果は screener/大底の異常.md と data/screener/bottom_YYYYMMDD.csv。判定の基準値はこのファイルの上の方にまとめてある。
 """
 
@@ -29,10 +29,11 @@ from pathlib import Path
 
 import pandas as pd
 
-# ---- 大底 ----
+# ---- 下げ続けている ----
 YEAR = 250  # 1年（営業日）
-NEAR_LOW = 0.15  # 終値が1年の安値からこの割合以内
-FROM_HIGH = 0.30  # 1年の高値からこの割合以上下
+FROM_HIGH = 0.25  # 1年の高値からこの割合以上下
+MA_DAYS = 60  # この日数の移動平均（60日線）が
+MA_SLOPE_DAYS = 20  # この営業日数前より下がっている（下向き）
 
 # ---- A. 静かな陽線連発 ----
 A_RECENT = 5  # 直近の期間
@@ -64,7 +65,7 @@ class Hit:
     code: str
     name: str
     close: float
-    from_low: float  # 1年の安値からの位置
+    ma_slope: float  # 60日線の、20営業日前からの変化
     from_high: float  # 1年の高値からの位置
     detail: dict
     buy_ratio: float
@@ -72,14 +73,15 @@ class Hit:
 
 
 def is_bottom(c: pd.Series) -> tuple[float, float] | None:
-    """大底なら (1年の安値からの位置, 1年の高値からの位置)。"""
+    """下げ続けているなら (60日線の20営業日前からの変化, 1年の高値からの位置)。"""
     y = c.dropna().tail(YEAR)
-    if len(y) < YEAR // 2:
+    if len(y) < MA_DAYS + MA_SLOPE_DAYS:
         return None
-    last, lo, hi = y.iloc[-1], y.min(), y.max()
-    from_low, from_high = last / lo - 1, last / hi - 1
-    if from_low <= NEAR_LOW and from_high <= -FROM_HIGH:
-        return float(from_low), float(from_high)
+    ma = y.rolling(MA_DAYS).mean()
+    slope = ma.iloc[-1] / ma.iloc[-1 - MA_SLOPE_DAYS] - 1
+    from_high = y.iloc[-1] / y.max() - 1
+    if from_high <= -FROM_HIGH and slope < 0:
+        return float(slope), float(from_high)
     return None
 
 
@@ -145,12 +147,12 @@ def silent_volume(df: pd.DataFrame) -> dict | None:
 
 def _a_table(rows: list[Hit]) -> list[str]:
     lines = ["| 銘柄 | 終値 | 陽線の連続 | その間の上昇 | 直近5日の出来高（眠っていた期間比） | 眠っていた期間の出来高（1年の中央値比） "
-             "| 眠っていた期間の実体・値幅 | 1年の安値から | 1年の高値から | 売買代金（60日平均） | 買残/上場 |",
+             "| 眠っていた期間の実体・値幅 | 60日線の傾き（20日で） | 1年の高値から | 売買代金（60日平均） | 買残/上場 |",
              "|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|"]
     for h in rows:
         d = h.detail
         lines.append(f"| {h.code} {h.name} | {h.close:,.0f} | {d['streak']}日 | {d['gain']:+.1%} | {d['vol_ratio']:.1f}倍 "
-                     f"| {d['dormant']:.0%} | {d['base_body']:.1%}・{d['base_range']:.1%} | {h.from_low:+.0%} | {h.from_high:+.0%} "
+                     f"| {d['dormant']:.0%} | {d['base_body']:.1%}・{d['base_range']:.1%} | {h.ma_slope:+.1%} | {h.from_high:+.0%} "
                      f"| {h.turnover / 1e8:,.2f}億円 | {_ratio(h.buy_ratio)} |")
     return lines
 
@@ -160,8 +162,8 @@ def build(a: list[Hit], b: list[Hit], now: pd.Timestamp, day: pd.Timestamp, scan
     lines = [
         "# 大底の異常",
         "",
-        f"更新: {now:%Y-%m-%d %H:%M}（日本時間）　{day:%Y-%m-%d} の終値まで。対象 {scanned:,} 銘柄のうち、大底（1年の安値から"
-        f"{NEAR_LOW:.0%}以内・高値から{FROM_HIGH:.0%}以上下）にいるのは {bottoms:,} 銘柄。そのうち、いつもと違う動きが出たもの。",
+        f"更新: {now:%Y-%m-%d %H:%M}（日本時間）　{day:%Y-%m-%d} の終値まで。対象 {scanned:,} 銘柄のうち、下げ続けている（1年の高値から"
+        f"{FROM_HIGH:.0%}以上下・60日線が下向き）のは {bottoms:,} 銘柄。そのうち、いつもと違う動きが出たもの。",
         "",
         f"## A. 静かな陽線連発（{len(a)} 銘柄）",
         "",
@@ -185,12 +187,12 @@ def build(a: list[Hit], b: list[Hit], now: pd.Timestamp, day: pd.Timestamp, scan
     ]
     if b:
         lines += ["| 銘柄 | 終値 | 出来高が増えた日 | 出来高（直前20日比） | 直近3日の騰落 | その日の値幅（ふだん比） | その日の実体 "
-                  "| 1年の安値から | 1年の高値から | 売買代金（60日平均） | 買残/上場 |",
+                  "| 60日線の傾き（20日で） | 1年の高値から | 売買代金（60日平均） | 買残/上場 |",
                   "|---|--:|---|--:|--:|--:|--:|--:|--:|--:|--:|"]
         for h in b:
             d = h.detail
             lines.append(f"| {h.code} {h.name} | {h.close:,.0f} | {d['spike_day']:%m/%d} | {d['spike']:.1f}倍 | {d['move']:+.1%} "
-                         f"| {d['spike_range']:.1f}倍 | {d['spike_body']:.1%} | {h.from_low:+.0%} | {h.from_high:+.0%} "
+                         f"| {d['spike_range']:.1f}倍 | {d['spike_body']:.1%} | {h.ma_slope:+.1%} | {h.from_high:+.0%} "
                          f"| {h.turnover / 1e8:,.2f}億円 | {_ratio(h.buy_ratio)} |")
     else:
         lines.append("なし")
@@ -198,7 +200,8 @@ def build(a: list[Hit], b: list[Hit], now: pd.Timestamp, day: pd.Timestamp, scan
         "",
         "## 条件",
         "",
-        f"- **大底**: 終値が1年の安値から{NEAR_LOW:.0%}以内で、1年の高値から{FROM_HIGH:.0%}以上下",
+        f"- **下げ続けている**: 終値が1年の高値から{FROM_HIGH:.0%}以上下で、{MA_DAYS}日線が{MA_SLOPE_DAYS}営業日前より低い（下向き）。"
+        "1年の安値の近くである必要はない",
         f"- **A. 静かな陽線連発**: 直前{A_BASE}日（直近{A_RECENT}日より前）の平均出来高が1年の1日の出来高の中央値の{A_DORMANT_VOL:.0%}以下、"
         f"実体の平均が{A_BODY:.1%}以下・値幅の平均が{A_RANGE:.1%}以下、陽線は{A_BASE_UP:.0%}以下（眠っていた）。最新の日まで陽線が{A_STREAK}日以上続き、"
         f"直近{A_RECENT}日の平均出来高は眠っていた期間の{A_VOL_NOT_UP:g}倍以下（出来高は増えていない）",
@@ -233,7 +236,7 @@ def main() -> int:
     closes = {k: c[c.index <= cutoff] for k, c in closes.items()}
     day = max(c.index[-1] for c in closes.values() if len(c))
     bottoms = {k: r for k, c in closes.items() if len(c) and c.index[-1] == day and (r := is_bottom(c))}
-    log(f"大底の異常: 大底の {len(bottoms):,} 銘柄の日足を確かめる")
+    log(f"大底の異常: 下げ続けている {len(bottoms):,} 銘柄の日足を確かめる")
     bars = {k: df[df.index <= day] for k, df in fresh_bars(list(bottoms), day).items()}
     a, b, a_near = [], [], []
     for code, df in bars.items():
@@ -255,7 +258,7 @@ def main() -> int:
     OUT.write_text(build(a, b, now, day, len(closes), len(bottoms), a_near), encoding="utf-8")
     hist = Path("data/screener")
     hist.mkdir(parents=True, exist_ok=True)
-    pd.DataFrame([{"kind": h.kind, "code": h.code, "name": h.name, "close": h.close, "from_low": round(h.from_low, 4),
+    pd.DataFrame([{"kind": h.kind, "code": h.code, "name": h.name, "close": h.close, "ma_slope": round(h.ma_slope, 4),
                    "from_high": round(h.from_high, 4), "buy_ratio": h.buy_ratio, "turnover": round(h.turnover),
                    **{k: (v.date() if isinstance(v, pd.Timestamp) else round(v, 4)) for k, v in h.detail.items()}}
                   for h in a + a_near + b]).to_csv(hist / f"bottom_{day:%Y%m%d}.csv", index=False)
