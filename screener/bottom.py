@@ -43,6 +43,8 @@ A_RANGE = 0.025  # 眠っていた期間の値幅の平均が株価のこの割�
 A_STREAK = 3  # 最新の日まで陽線がこの日数以上続く
 A_VOL_NOT_UP = 1.5  # 直近の平均出来高が、眠っていた期間の平均のこの倍率以下
 A_BASE_UP = 0.6  # 眠っていた期間の陽線の割合がこれ以下（もともと陽線ばかりの銘柄は「急に」ではない）
+# 「惜しい」: 眠っていた条件だけを少しゆるめた基準（出来高・実体・値幅）。満たした銘柄は別の表に出す
+A_NEAR_VOL, A_NEAR_BODY, A_NEAR_RANGE = 0.85, 0.015, 0.03
 
 # ---- B. 出来高だけ急増 ----
 B_RECENT = 3  # 直近の期間
@@ -88,17 +90,18 @@ def _frame(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def quiet_rally(df: pd.DataFrame) -> dict | None:
-    """A. 静かな陽線連発なら、その中身。"""
+def quiet_rally(df: pd.DataFrame, near: bool = False) -> dict | None:
+    """A. 静かな陽線連発なら、その中身。near=True なら「眠っていた」の基準をゆるめる（惜しい銘柄用）。"""
+    dormant_vol, body, rng = (A_NEAR_VOL, A_NEAR_BODY, A_NEAR_RANGE) if near else (A_DORMANT_VOL, A_BODY, A_RANGE)
     df = _frame(df)
     if len(df) < A_RECENT + A_BASE + 60:
         return None
     recent, base = df.iloc[-A_RECENT:], df.iloc[-A_RECENT - A_BASE:-A_RECENT]
     year_med = df["Volume"].tail(YEAR).median()
     base_vol = base["Volume"].mean()
-    if not (year_med > 0 and base_vol <= A_DORMANT_VOL * year_med):
+    if not (year_med > 0 and base_vol <= dormant_vol * year_med):
         return None
-    if not (base["body"].mean() <= A_BODY and base["range"].mean() <= A_RANGE):
+    if not (base["body"].mean() <= body and base["range"].mean() <= rng):
         return None
     up = (df["Close"] > df["Open"]).to_numpy()
     if up[-A_RECENT - A_BASE:-A_RECENT].mean() > A_BASE_UP:
@@ -140,7 +143,20 @@ def silent_volume(df: pd.DataFrame) -> dict | None:
                 spike_range=float(recent.loc[spike_day, "range"] / base_range), spike_body=float(recent.loc[spike_day, "body"]))
 
 
-def build(a: list[Hit], b: list[Hit], now: pd.Timestamp, day: pd.Timestamp, scanned: int, bottoms: int) -> str:
+def _a_table(rows: list[Hit]) -> list[str]:
+    lines = ["| 銘柄 | 終値 | 陽線の連続 | その間の上昇 | 直近5日の出来高（眠っていた期間比） | 眠っていた期間の出来高（1年の中央値比） "
+             "| 眠っていた期間の実体・値幅 | 1年の安値から | 1年の高値から | 売買代金（60日平均） | 買残/上場 |",
+             "|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|"]
+    for h in rows:
+        d = h.detail
+        lines.append(f"| {h.code} {h.name} | {h.close:,.0f} | {d['streak']}日 | {d['gain']:+.1%} | {d['vol_ratio']:.1f}倍 "
+                     f"| {d['dormant']:.0%} | {d['base_body']:.1%}・{d['base_range']:.1%} | {h.from_low:+.0%} | {h.from_high:+.0%} "
+                     f"| {h.turnover / 1e8:,.2f}億円 | {_ratio(h.buy_ratio)} |")
+    return lines
+
+
+def build(a: list[Hit], b: list[Hit], now: pd.Timestamp, day: pd.Timestamp, scanned: int, bottoms: int,
+          a_near: list[Hit] | None = None) -> str:
     lines = [
         "# 大底の異常",
         "",
@@ -153,17 +169,12 @@ def build(a: list[Hit], b: list[Hit], now: pd.Timestamp, day: pd.Timestamp, scan
         "陽線が長く続いている順。",
         "",
     ]
-    if a:
-        lines += ["| 銘柄 | 終値 | 陽線の連続 | その間の上昇 | 直近5日の出来高（眠っていた期間比） | 眠っていた期間の出来高（1年の中央値比） "
-                  "| 眠っていた期間の実体・値幅 | 1年の安値から | 1年の高値から | 売買代金（60日平均） | 買残/上場 |",
-                  "|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|"]
-        for h in a:
-            d = h.detail
-            lines.append(f"| {h.code} {h.name} | {h.close:,.0f} | {d['streak']}日 | {d['gain']:+.1%} | {d['vol_ratio']:.1f}倍 "
-                         f"| {d['dormant']:.0%} | {d['base_body']:.1%}・{d['base_range']:.1%} | {h.from_low:+.0%} | {h.from_high:+.0%} "
-                         f"| {h.turnover / 1e8:,.2f}億円 | {_ratio(h.buy_ratio)} |")
-    else:
-        lines.append("なし")
+    lines += _a_table(a) if a else ["なし"]
+    if a_near:
+        lines += ["", f"### A の惜しい銘柄（{len(a_near)} 銘柄）", "",
+                  f"陽線の連続と出来高は条件どおりだが、眠っていた度合いが少し足りない（出来高が1年の中央値の{A_NEAR_VOL:.0%}以下・"
+                  f"実体{A_NEAR_BODY:.1%}以下・値幅{A_NEAR_RANGE:.0%}以下までゆるめると入る）銘柄。", ""]
+        lines += _a_table(a_near)
     lines += [
         "",
         f"## B. 出来高だけ急増（{len(b)} 銘柄）",
@@ -224,29 +235,31 @@ def main() -> int:
     bottoms = {k: r for k, c in closes.items() if len(c) and c.index[-1] == day and (r := is_bottom(c))}
     log(f"大底の異常: 大底の {len(bottoms):,} 銘柄の日足を確かめる")
     bars = {k: df[df.index <= day] for k, df in fresh_bars(list(bottoms), day).items()}
-    a, b = [], []
+    a, b, a_near = [], [], []
     for code, df in bars.items():
         turnover = float((df["Close"] * df["Volume"]).tail(60).mean())
         if turnover < MIN_TURNOVER:
             continue
-        for kind, fn, out in (("A", quiet_rally, a), ("B", silent_volume, b)):
+        for kind, fn, out in (("A", quiet_rally, a), ("B", silent_volume, b),
+                              ("A惜しい", lambda x: None if quiet_rally(x) else quiet_rally(x, near=True), a_near)):
             d = fn(df)
             if d:
                 out.append(Hit(kind, code, df.attrs.get("name", code), float(df["Close"].iloc[-1]), *bottoms[code], d,
                                float(uni.loc[code, "buy_ratio"]), turnover))
-    jp = names.get([h.code for h in a + b], log=log)
-    for h in a + b:
+    jp = names.get([h.code for h in a + b + a_near], log=log)
+    for h in a + b + a_near:
         h.name = jp.get(h.code, h.name)
-    a.sort(key=lambda h: (-h.detail["streak"], h.detail["vol_ratio"]))
+    for rows in (a, a_near):
+        rows.sort(key=lambda h: (-h.detail["streak"], h.detail["vol_ratio"]))
     b.sort(key=lambda h: -h.detail["spike"])
-    OUT.write_text(build(a, b, now, day, len(closes), len(bottoms)), encoding="utf-8")
+    OUT.write_text(build(a, b, now, day, len(closes), len(bottoms), a_near), encoding="utf-8")
     hist = Path("data/screener")
     hist.mkdir(parents=True, exist_ok=True)
     pd.DataFrame([{"kind": h.kind, "code": h.code, "name": h.name, "close": h.close, "from_low": round(h.from_low, 4),
                    "from_high": round(h.from_high, 4), "buy_ratio": h.buy_ratio, "turnover": round(h.turnover),
                    **{k: (v.date() if isinstance(v, pd.Timestamp) else round(v, 4)) for k, v in h.detail.items()}}
-                  for h in a + b]).to_csv(hist / f"bottom_{day:%Y%m%d}.csv", index=False)
-    log(f"大底の異常: A 静かな陽線連発 {len(a)} 銘柄・B 出来高だけ急増 {len(b)} 銘柄 → {OUT}")
+                  for h in a + a_near + b]).to_csv(hist / f"bottom_{day:%Y%m%d}.csv", index=False)
+    log(f"大底の異常: A 静かな陽線連発 {len(a)} 銘柄（惜しい {len(a_near)}）・B 出来高だけ急増 {len(b)} 銘柄 → {OUT}")
     return 0
 
 
