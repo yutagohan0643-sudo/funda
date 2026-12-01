@@ -274,3 +274,59 @@ def test_golden_settled_day_skips_intraday_bar():
 
     assert golden.settled_day(pd.Timestamp("2026-11-30 12:33")) == pd.Timestamp("2026-11-29")
     assert golden.settled_day(pd.Timestamp("2026-11-30 19:00")) == pd.Timestamp("2026-11-30")
+
+
+def _bottom_bars(n=300):
+    """1年で半分まで下げ、直近は安値近くで出来高も値動きも小さい日足。"""
+    idx = pd.bdate_range("2025-09-01", periods=n)
+    close = np.r_[np.linspace(2000, 1000, n - 40), np.full(40, 1000.0)]
+    df = pd.DataFrame({"Open": close * 0.999, "High": close * 1.005, "Low": close * 0.995, "Close": close,
+                       "Volume": np.r_[np.full(n - 40, 1_000_000.0), np.full(40, 300_000.0)]}, index=idx)
+    return df
+
+
+def test_bottom_is_bottom():
+    from screener import bottom
+
+    df = _bottom_bars()
+    assert bottom.is_bottom(df["Close"]) is not None
+    assert bottom.is_bottom(pd.Series(np.linspace(1000, 2000, 300))) is None  # 上げてきた銘柄は大底ではない
+
+
+def test_bottom_quiet_rally():
+    from screener import bottom
+
+    df = _bottom_bars()
+    assert bottom.quiet_rally(df) is None  # もともと毎日陽線の銘柄は「急に陽線が続き始めた」ではない
+    df = _bottom_bars()
+    df["Open"] = df["Close"] * 1.001  # ふだんは陰線
+    for k in range(1, 5):  # 最新の4日は陽線、出来高はそのまま
+        df.iloc[-k, df.columns.get_loc("Open")] = df["Close"].iloc[-k] * 0.997
+    r = bottom.quiet_rally(df)
+    assert r is not None and r["streak"] == 4 and r["vol_ratio"] <= 1.5
+    df.iloc[-3:, df.columns.get_loc("Volume")] = 3_000_000.0  # 出来高が増えたら A ではない
+    assert bottom.quiet_rally(df) is None
+
+
+def test_bottom_silent_volume():
+    from screener import bottom
+
+    df = _bottom_bars()
+    assert bottom.silent_volume(df) is None
+    df.iloc[-2, df.columns.get_loc("Volume")] = 1_500_000.0  # 5倍に増えたが値は動かない
+    r = bottom.silent_volume(df)
+    assert r is not None and r["spike"] >= 3 and abs(r["move"]) <= 0.03
+    df.iloc[-1, df.columns.get_loc("Close")] = 1100.0  # 値も動いたら B ではない
+    assert bottom.silent_volume(df) is None
+
+
+def test_bottom_quiet_rally_near_misses():
+    from screener import bottom
+
+    df = _bottom_bars()
+    df["Open"] = df["Close"] * 1.001
+    for k in range(1, 5):
+        df.iloc[-k, df.columns.get_loc("Open")] = df["Close"].iloc[-k] * 0.997
+    df.iloc[-25:-5, df.columns.get_loc("Volume")] = 400_000.0 * 1.9  # 出来高は中央値の76%（70%は超え、85%以内）
+    assert bottom.quiet_rally(df) is None
+    assert bottom.quiet_rally(df, near=True)["streak"] == 4
