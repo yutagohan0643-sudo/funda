@@ -247,7 +247,7 @@ def settled_day(now: pd.Timestamp) -> pd.Timestamp:
 
 def main() -> int:
     from . import names, store
-    from .__main__ import fresh_bars, log, spark_closes, universe
+    from .__main__ import fresh_bars, latest_day, log, spark_closes, universe
 
     now = pd.Timestamp.now(tz="Asia/Tokyo").tz_localize(None)
     _, uni = universe(store.DAILY_DIR)
@@ -256,8 +256,9 @@ def main() -> int:
     closes = spark_closes(list(uni.index), rng="1y")
     cutoff = settled_day(now)
     closes = {k: c[c.index <= cutoff] for k, c in closes.items()}
-    day = max(c.index[-1] for c in closes.values() if len(c))
-    first = {code: r for code, c in closes.items() if len(c) and c.index[-1] == day and (r := close_parts(c))}
+    day = latest_day(closes)
+    closes = {k: c[c.index <= day] for k, c in closes.items()}  # 全銘柄を同じ日までにそろえる
+    first = {code: r for code, c in closes.items() if len(c) and c.index[-1] >= day and (r := close_parts(c))}
     pre = sorted(first, key=lambda k: -upper_bound(first[k]))[:PRE_N]
     log(f"ゴールデン: 終値で点をつけた {len(first):,} 銘柄のうち、上位 {len(pre)} 銘柄の日足を確かめる")
     bars = {k: df[df.index <= day] for k, df in fresh_bars(pre, day).items()}
@@ -275,6 +276,9 @@ def main() -> int:
                              score=score(parts), parts=parts, ema_spread=r["ema_spread"], candle_ratio=b["candle_ratio"],
                              near_ema20=r["near_ema20"], macd_state=r["macd_state"], bb_pctl=r["bb_pctl"],
                              max_volume=b["max_volume"], buy_ratio=float(uni.loc[code, "buy_ratio"])))
+    from .core import NOT_STOCK
+
+    ranked = [g for g in ranked if not any(w in g.name for w in NOT_STOCK)]  # REIT・インフラファンドなど
     ranked.sort(key=lambda g: -g.score)
     OUT.write_text(build(ranked, now, day, len(closes)), encoding="utf-8")
     hist = Path("data/screener")

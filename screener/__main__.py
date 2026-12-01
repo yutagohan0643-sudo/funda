@@ -65,6 +65,19 @@ def universe(root: Path) -> tuple[pd.Timestamp, pd.DataFrame]:
     return pd.Timestamp(days[-1]), df[df["buy_ratio"].notna()].set_index("code")
 
 
+def latest_day(closes: dict[str, pd.Series], share: float = 0.5) -> pd.Timestamp:
+    """銘柄の半分以上（share）がそろっている、いちばん新しい日。
+
+    Yahoo は時間帯によって、一部の銘柄だけ新しい日の終値を返すことがある（例: 12/2 0時台に、ほとんどの銘柄は 11/30 まで、
+    一部だけ 12/1 まで）。いちばん新しい日を使うと、そこまで届かないほとんどの銘柄を外してしまう。
+    """
+    last = pd.Series([c.index[-1] for c in closes.values() if len(c)])
+    for day in sorted(last.unique(), reverse=True):
+        if (last >= day).mean() >= share:
+            return pd.Timestamp(day)
+    return pd.Timestamp(last.min())
+
+
 def spark_closes(codes: list[str], rng: str = "3mo") -> dict[str, pd.Series]:
     """全銘柄の終値を20銘柄ずつまとめて取る（一次ふるい用）。"""
     from backtest.data import to_symbol
@@ -184,7 +197,7 @@ def main(argv: list[str] | None = None) -> int:
 
     closes = spark_closes(codes)
     log(f"終値を取れた銘柄: {len(closes):,}")
-    data_day = max(c.index[-1] for c in closes.values() if len(c))  # 株価の最新の営業日（保存するファイルの名前に使う）
+    data_day = latest_day(closes)  # 株価の最新の営業日（保存するファイルの名前に使う）
     sub_sigma = args.sub_sigma if 0 < args.sub_sigma < args.sigma else None
     scan = sub_sigma or args.sigma  # 浅い方の σ でタッチを探し、深さで振り分ける
     pre = core.pre_screen(closes, sigma=scan - core.PRE_MARGIN, lookback=args.days)

@@ -291,21 +291,34 @@ def test_bottom_is_bottom():
     df = _bottom_bars()
     assert bottom.is_bottom(df["Close"]) is not None
     assert bottom.is_bottom(pd.Series(np.linspace(1000, 2000, 300))) is None  # 上げてきた銘柄は大底ではない
+    # 1年の安値から離れていても、高値から25%以上下で60日線が下向きなら対象
+    mid = pd.Series(np.linspace(2000, 1300, 300))
+    mid.iloc[50] = 900.0  # 1年の安値は前の急落の日（今は安値から+44%）
+    assert bottom.is_bottom(mid) is not None
+    # 戻してきて60日線が上向きなら対象外
+    back = pd.Series(np.r_[np.linspace(2000, 800, 200), np.linspace(800, 1300, 100)])
+    assert bottom.is_bottom(back) is None
 
 
-def test_bottom_quiet_rally():
+def test_bottom_rally_after_bottom():
     from screener import bottom
 
     df = _bottom_bars()
-    assert bottom.quiet_rally(df) is None  # もともと毎日陽線の銘柄は「急に陽線が続き始めた」ではない
-    df = _bottom_bars()
     df["Open"] = df["Close"] * 1.001  # ふだんは陰線
-    for k in range(1, 5):  # 最新の4日は陽線、出来高はそのまま
-        df.iloc[-k, df.columns.get_loc("Open")] = df["Close"].iloc[-k] * 0.997
-    r = bottom.quiet_rally(df)
-    assert r is not None and r["streak"] == 4 and r["vol_ratio"] <= 1.5
-    df.iloc[-3:, df.columns.get_loc("Volume")] = 3_000_000.0  # 出来高が増えたら A ではない
-    assert bottom.quiet_rally(df) is None
+    assert bottom.rally_after_bottom(df) is None
+    # 10日前に底をつけ、最新の4日は陽線で上げている
+    low_i = len(df) - 10
+    df.iloc[low_i, df.columns.get_loc("Low")] = 900.0
+    for k in range(1, 5):
+        c = 1000.0 + 10 * (5 - k)
+        df.iloc[-k, df.columns.get_loc("Close")] = c
+        df.iloc[-k, df.columns.get_loc("Open")] = c * 0.99
+    r = bottom.rally_after_bottom(df)
+    assert r is not None and r["streak"] == 4 and r["bottom_day"] == df.index[low_i] and r["from_bottom"] > 0
+    # 底が古い（60日の安値が15日より前）なら対象外
+    df.iloc[low_i, df.columns.get_loc("Low")] = df["Low"].iloc[low_i - 1]
+    df.iloc[len(df) - 40, df.columns.get_loc("Low")] = 850.0
+    assert bottom.rally_after_bottom(df) is None
 
 
 def test_bottom_silent_volume():
@@ -320,13 +333,10 @@ def test_bottom_silent_volume():
     assert bottom.silent_volume(df) is None
 
 
-def test_bottom_quiet_rally_near_misses():
-    from screener import bottom
+def test_latest_day_uses_day_most_stocks_have():
+    from screener.__main__ import latest_day
 
-    df = _bottom_bars()
-    df["Open"] = df["Close"] * 1.001
-    for k in range(1, 5):
-        df.iloc[-k, df.columns.get_loc("Open")] = df["Close"].iloc[-k] * 0.997
-    df.iloc[-25:-5, df.columns.get_loc("Volume")] = 400_000.0 * 1.9  # 出来高は中央値の76%（70%は超え、85%以内）
-    assert bottom.quiet_rally(df) is None
-    assert bottom.quiet_rally(df, near=True)["streak"] == 4
+    old = pd.Series([1.0], index=pd.to_datetime(["2026-11-30"]))
+    new = pd.Series([1.0], index=pd.to_datetime(["2026-12-01"]))
+    assert latest_day({"a": old, "b": old, "c": old, "d": new}) == pd.Timestamp("2026-11-30")
+    assert latest_day({"a": old, "b": new, "c": new}) == pd.Timestamp("2026-12-01")

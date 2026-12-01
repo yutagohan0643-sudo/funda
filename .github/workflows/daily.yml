@@ -31,7 +31,7 @@ jobs:
       - name: ゴールデン（MACD がマイナス圏でゴールデンクロスしそうな、煮詰まった銘柄）
         continue-on-error: true # 失敗してもほかの結果は保存する
         run: python -m screener.golden
-      - name: 大底の異常（静かな陽線連発・出来高だけ急増）
+      - name: 大底の異常（底打ちして陽線連発・出来高だけ急増）
         continue-on-error: true # 失敗してもほかの結果は保存する
         run: python -m screener.bottom
       - name: ファンダの候補探し（直近21日の開示の機械的な一覧）
