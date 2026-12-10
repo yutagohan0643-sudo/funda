@@ -300,38 +300,6 @@ def test_bottom_is_bottom():
     assert bottom.is_bottom(back) is None
 
 
-def test_bottom_rally_after_bottom():
-    from screener import bottom
-
-    df = _bottom_bars()
-    df["Open"] = df["Close"] * 1.001  # ふだんは陰線
-    assert bottom.rally_after_bottom(df) is None
-    # 10日前に底をつけ、最新の4日は陽線で上げている
-    low_i = len(df) - 10
-    df.iloc[low_i, df.columns.get_loc("Low")] = 900.0
-    for k in range(1, 5):
-        c = 1000.0 + 10 * (5 - k)
-        df.iloc[-k, df.columns.get_loc("Close")] = c
-        df.iloc[-k, df.columns.get_loc("Open")] = c * 0.99
-    r = bottom.rally_after_bottom(df)
-    assert r is not None and r["streak"] == 4 and r["bottom_day"] == df.index[low_i] and r["from_bottom"] > 0
-    assert r["dry"] < 0.8  # _bottom_bars は直近40日の出来高が1年の中央値の3割
-    busy = df.copy()
-    busy.iloc[-30:, busy.columns.get_loc("Volume")] = 1_000_000.0  # 出来高が多いまま（静かでもなく、ピークから減ってもいない）なら対象外
-    assert bottom.rally_after_bottom(busy) is None
-    tapered = busy.copy()
-    tapered.iloc[-5:, tapered.columns.get_loc("Volume")] = 500_000.0  # 多かった出来高が半分に細った
-    assert bottom.rally_after_bottom(tapered) is None  # ただしピーク（前の出来高の多い期間）の間に下げていない（売りではない）ので対象外
-    for i in range(30, 25, -1):  # 出来高が2倍に膨らんだ5日間に急落させる → 「売り枯れ」
-        tapered.iloc[-i, tapered.columns.get_loc("Close")] = 1000.0 * (1 - 0.03 * (31 - i))
-        tapered.iloc[-i, tapered.columns.get_loc("Volume")] = 2_000_000.0
-    assert bottom.rally_after_bottom(tapered)["dry_kind"] == "ピークから減少"
-    # 底が古い（60日の安値が15日より前）なら対象外
-    df.iloc[low_i, df.columns.get_loc("Low")] = df["Low"].iloc[low_i - 1]
-    df.iloc[len(df) - 40, df.columns.get_loc("Low")] = 850.0
-    assert bottom.rally_after_bottom(df) is None
-
-
 def test_bottom_silent_volume():
     from screener import bottom
 
@@ -353,19 +321,43 @@ def test_latest_day_uses_day_most_stocks_have():
     assert latest_day({"a": old, "b": new, "c": new}) == pd.Timestamp("2026-12-01")
 
 
+def _tsubaki():
+    from pathlib import Path
+
+    return pd.read_csv(Path(__file__).with_name("data_6464_tsubaki.csv"), index_col=0, parse_dates=True)
+
+
 def test_bottom_tsubaki_nakashima_is_model_sell_exhaustion():
     """売り枯れの模範（2026/12 のツバキ・ナカシマ 6464）を A で拾う。
 
     11/16 から約3週間で 280円 → 145円（-48%）、出来高はふだんの4〜5倍に膨らんだあと、
-    底で値幅が縮み、出来高も売りのピークの半分ほどに細り、12/8〜12/10 に陽線が3日続いた。
+    底で売りのピークの約3分の2に細りつつ、ふだんの2倍以上は保ち、12/8〜12/10 に陽線が出始めた。
     """
-    from pathlib import Path
     from screener import bottom
 
-    df = pd.read_csv(Path(__file__).with_name("data_6464_tsubaki.csv"), index_col=0, parse_dates=True)
+    df = _tsubaki()
     assert bottom.is_bottom(df["Close"]) is not None  # 下げ続けている
     r = bottom.rally_after_bottom(df)
-    assert r is not None and r["streak"] == 3
-    assert r["dry_kind"] == "ピークから減少" and r["from_peak"] <= 0.7
-    assert r["dry"] > 0.8  # 1年の中央値と比べると多いまま（前の基準だけでは拾えなかった）
-    assert bottom.rally_after_bottom(df.iloc[:-1]) is None  # 12/9 時点では陽線が2日だけ
+    assert r is not None and r["up_days"] == 3
+    assert r["from_peak"] <= 0.7 and r["vs_year"] >= 1.2  # 枯れつつも、冷めきっていない
+    assert r["peak_move"] <= -0.05  # 出来高のピークは急落の売り
+    assert bottom.rally_after_bottom(df.loc[:"2026-12-04"]) is None  # 12/4 は陰線（まだ陽線が出始めていない）
+
+
+def test_bottom_sell_exhaustion_rejects_other_shapes():
+    from screener import bottom
+
+    vol, op = _tsubaki().columns.get_loc("Volume"), _tsubaki().columns.get_loc("Open")
+    dead = _tsubaki()
+    dead.iloc[-5:, vol] = 200_000.0  # 出来高が完全に枯れて冷めきった（1年の中央値の6割）
+    assert bottom.rally_after_bottom(dead) is None
+    busy = _tsubaki()
+    busy.iloc[-5:, vol] = 1_500_000.0  # 出来高が減っていない
+    assert bottom.rally_after_bottom(busy) is None
+    red = _tsubaki()
+    red.iloc[-1, op] = red["Close"].iloc[-1] + 5  # 最新の日が陰線
+    assert bottom.rally_after_bottom(red) is None
+    already = _tsubaki()
+    for i in range(6, 16):  # その前の10日も陽線ばかり（「出始め」ではない）
+        already.iloc[-i, op] = already["Close"].iloc[-i] - 1
+    assert bottom.rally_after_bottom(already) is None
