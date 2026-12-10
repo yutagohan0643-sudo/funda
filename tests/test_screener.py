@@ -317,8 +317,11 @@ def test_bottom_rally_after_bottom():
     assert r is not None and r["streak"] == 4 and r["bottom_day"] == df.index[low_i] and r["from_bottom"] > 0
     assert r["dry"] < 0.8  # _bottom_bars は直近40日の出来高が1年の中央値の3割
     busy = df.copy()
-    busy.iloc[-30:-4, busy.columns.get_loc("Volume")] = 1_000_000.0  # 陽線の前に出来高が枯れていなければ対象外
+    busy.iloc[-30:, busy.columns.get_loc("Volume")] = 1_000_000.0  # 出来高が多いまま（静かでもなく、ピークから減ってもいない）なら対象外
     assert bottom.rally_after_bottom(busy) is None
+    tapered = busy.copy()
+    tapered.iloc[-5:, tapered.columns.get_loc("Volume")] = 500_000.0  # 多かった出来高が半分に細ったら「売り枯れ」
+    assert bottom.rally_after_bottom(tapered)["dry_kind"] == "ピークから減少"
     # 底が古い（60日の安値が15日より前）なら対象外
     df.iloc[low_i, df.columns.get_loc("Low")] = df["Low"].iloc[low_i - 1]
     df.iloc[len(df) - 40, df.columns.get_loc("Low")] = 850.0
@@ -344,3 +347,21 @@ def test_latest_day_uses_day_most_stocks_have():
     new = pd.Series([1.0], index=pd.to_datetime(["2026-12-01"]))
     assert latest_day({"a": old, "b": old, "c": old, "d": new}) == pd.Timestamp("2026-11-30")
     assert latest_day({"a": old, "b": new, "c": new}) == pd.Timestamp("2026-12-01")
+
+
+def test_bottom_tsubaki_nakashima_is_model_sell_exhaustion():
+    """売り枯れの模範（2026/12 のツバキ・ナカシマ 6464）を A で拾う。
+
+    11/16 から約3週間で 280円 → 145円（-48%）、出来高はふだんの4〜5倍に膨らんだあと、
+    底で値幅が縮み、出来高も売りのピークの半分ほどに細り、12/8〜12/10 に陽線が3日続いた。
+    """
+    from pathlib import Path
+    from screener import bottom
+
+    df = pd.read_csv(Path(__file__).with_name("data_6464_tsubaki.csv"), index_col=0, parse_dates=True)
+    assert bottom.is_bottom(df["Close"]) is not None  # 下げ続けている
+    r = bottom.rally_after_bottom(df)
+    assert r is not None and r["streak"] == 3
+    assert r["dry_kind"] == "ピークから減少" and r["from_peak"] <= 0.7
+    assert r["dry"] > 0.8  # 1年の中央値と比べると多いまま（前の基準だけでは拾えなかった）
+    assert bottom.rally_after_bottom(df.iloc[:-1]) is None  # 12/9 時点では陽線が2日だけ
