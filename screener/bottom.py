@@ -24,7 +24,8 @@ B. 出来高だけ急増（値動きは変わらないのに、出来高が急�
 from __future__ import annotations
 
 import sys
-from dataclasses import dataclass
+import math
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import pandas as pd
@@ -70,6 +71,10 @@ class Hit:
     detail: dict
     buy_ratio: float
     turnover: float
+    fund: object = None  # fundamentals.Fundamentals（決算データがなければ None）
+    fatal: list = field(default_factory=list)  # 致命的なファンダの問題
+    concerns: list = field(default_factory=list)  # 致命的ではない懸念
+    news: object = None  # tdnet.News（直近30日の開示）
 
 
 def is_bottom(c: pd.Series) -> tuple[float, float] | None:
@@ -151,13 +156,72 @@ def silent_volume(df: pd.DataFrame) -> dict | None:
                 spike_range=float(recent.loc[spike_day, "range"] / base_range), spike_body=float(recent.loc[spike_day, "body"]))
 
 
+KIND = {"A": "A. 売り枯れからの底打ち", "B": "B. 出来高だけ急増"}
+
+
+def _link(h: Hit) -> str:
+    """表の銘柄名。クリックすると下のファンダに飛ぶ。"""
+    return f"[{h.code} {h.name}](#f{h.code})"
+
+
+def _verdict(h: Hit) -> str:
+    if h.fund is None:
+        return "データなし"
+    return (h.fund.verdict or "-") + (" ⚠" if h.fatal else "")
+
+
+def _p(x: float, fmt: str = "+.0%") -> str:
+    return "-" if x is None or (isinstance(x, float) and math.isnan(x)) else format(x, fmt)
+
+
+def _oku(x: float) -> str:
+    return "-" if x is None or (isinstance(x, float) and math.isnan(x)) else f"{x / 1e8:,.1f}"
+
+
+def fund_block(h: Hit, kinds: list[str]) -> list[str]:
+    """1銘柄のファンダのまとめ（表から飛んでくる先）。"""
+    lines = [f'<a id="f{h.code}"></a>', "", f"### {h.code} {h.name}（{'・'.join(KIND[k] for k in kinds)}）", ""]
+    f = h.fund
+    if f is None:
+        lines += ["- 決算データが取れなかった。決算短信で確かめる"]
+    else:
+        lines += [
+            f"- **直近の決算（{f.period}）**: {f.verdict or '-'}。売上 {_p(f.rev_yoy)}・営業利益 {_p(f.op_yoy)}（前年同期比）、"
+            f"営業利益率 {_p(f.margin, '.1%')}",
+            f"- **値段**: PER {_p(f.per, '.1f')}倍・PBR {_p(f.pbr, '.2f')}倍・時価総額 {_oku(f.market_cap)}億円",
+            f"- **良い点**: {' / '.join(f.positives) or 'なし'}",
+            f"- **懸念**: {' / '.join(h.concerns) or 'なし'}",
+            f"- **致命的な問題**: {'⚠ ' + ' / '.join(h.fatal) if h.fatal else 'なし'}",
+        ]
+    n = h.news
+    if n is not None:
+        parts = []
+        if n.earnings is not None:
+            parts.append(f"決算発表 {n.earnings:%m/%d}")
+        if n.bad:
+            parts.append("悪材料 " + "・".join(n.bad))
+        if n.good:
+            parts.append("好材料 " + "・".join(n.good))
+        if n.revision is not None:
+            parts.append(f"業績予想の修正 {n.revision:%m/%d}（上か下かは開示で確認）")
+        lines.append(f"- **直近30日の開示（TDnet）**: {' / '.join(parts) or 'なし'}")
+    if f is not None and not f.quarters.empty:
+        q = f.quarters.tail(5)
+        lines += ["", "| 決算期末 | 売上（億円） | 営業利益（億円） | 純利益（億円） |", "|---|--:|--:|--:|"]
+        for day, r in q.iterrows():
+            lines.append(f"| {day:%Y/%m} | {_oku(r.get('revenue'))} | {_oku(r.get('op'))} | {_oku(r.get('net'))} |")
+    back = "list-a" if "A" in kinds else "list-b"
+    lines += ["", f"[↑ 表に戻る](#{back})", ""]
+    return lines
+
+
 def _a_table(rows: list[Hit]) -> list[str]:
-    lines = ["| 銘柄 | 終値 | 直近5日の陽線 | 5日の騰落 | 底の日 | 底から | 売りのピーク（その間の騰落） "
+    lines = ["| 銘柄（クリックでファンダ） | 決算 | 終値 | 直近5日の陽線 | 5日の騰落 | 底の日 | 底から | 売りのピーク（その間の騰落） "
              "| 直近5日の出来高（ピーク比） | 直近5日の出来高（1年の中央値比） | 1年の高値から | 売買代金（60日平均） | 買残/上場 |",
-             "|---|--:|--:|--:|---|--:|---|--:|--:|--:|--:|--:|"]
+             "|---|---|--:|--:|--:|---|--:|---|--:|--:|--:|--:|--:|"]
     for h in rows:
         d = h.detail
-        lines.append(f"| {h.code} {h.name} | {h.close:,.0f} | {d['up_days']}日 | {d['gain']:+.1%} | {d['bottom_day']:%m/%d} "
+        lines.append(f"| {_link(h)} | {_verdict(h)} | {h.close:,.0f} | {d['up_days']}日 | {d['gain']:+.1%} | {d['bottom_day']:%m/%d} "
                      f"| {d['from_bottom']:+.1%} | {d['peak_day']:%m/%d}まで（{d['peak_move']:+.0%}） | {d['from_peak']:.0%} "
                      f"| {d['vs_year']:.1f}倍 | {h.from_high:+.0%} | {h.turnover / 1e8:,.2f}億円 | {_ratio(h.buy_ratio)} |")
     return lines
@@ -170,6 +234,8 @@ def build(a: list[Hit], b: list[Hit], now: pd.Timestamp, day: pd.Timestamp, scan
         f"更新: {now:%Y-%m-%d %H:%M}（日本時間）　{day:%Y-%m-%d} の終値まで。対象 {scanned:,} 銘柄のうち、下げ続けている（1年の高値から"
         f"{FROM_HIGH:.0%}以上下・60日線が下向き）のは {bottoms:,} 銘柄。そのうち、いつもと違う動きが出たもの。",
         "",
+        '<a id="list-a"></a>',
+        "",
         f"## A. 売り枯れからの底打ち（{len(a)} 銘柄）",
         "",
         "急落の売りで膨らんだ出来高が細り、最近底をつけて陽線が出始めた。出来高は冷めきらず、少ない量でも集められている。"
@@ -179,6 +245,8 @@ def build(a: list[Hit], b: list[Hit], now: pd.Timestamp, day: pd.Timestamp, scan
     lines += _a_table(a) if a else ["なし"]
     lines += [
         "",
+        '<a id="list-b"></a>',
+        "",
         f"## B. 出来高だけ急増（{len(b)} 銘柄）",
         "",
         "値動きは変わらないのに、出来高だけが急に増えた。大きな売り買いがぶつかって値が動いていない。大口の買い集め（または売り抜け）の可能性。"
@@ -186,18 +254,30 @@ def build(a: list[Hit], b: list[Hit], now: pd.Timestamp, day: pd.Timestamp, scan
         "",
     ]
     if b:
-        lines += ["| 銘柄 | 終値 | 出来高が増えた日 | 出来高（直前20日比） | 直近3日の騰落 | その日の値幅（ふだん比） | その日の実体 "
+        lines += ["| 銘柄（クリックでファンダ） | 決算 | 終値 | 出来高が増えた日 | 出来高（直前20日比） | 直近3日の騰落 | その日の値幅（ふだん比） | その日の実体 "
                   "| 60日線の傾き（20日で） | 1年の高値から | 売買代金（60日平均） | 買残/上場 |",
-                  "|---|--:|---|--:|--:|--:|--:|--:|--:|--:|--:|"]
+                  "|---|---|--:|---|--:|--:|--:|--:|--:|--:|--:|--:|"]
         for h in b:
             d = h.detail
-            lines.append(f"| {h.code} {h.name} | {h.close:,.0f} | {d['spike_day']:%m/%d} | {d['spike']:.1f}倍 | {d['move']:+.1%} "
+            lines.append(f"| {_link(h)} | {_verdict(h)} | {h.close:,.0f} | {d['spike_day']:%m/%d} | {d['spike']:.1f}倍 | {d['move']:+.1%} "
                          f"| {d['spike_range']:.1f}倍 | {d['spike_body']:.1%} | {h.ma_slope:+.1%} | {h.from_high:+.0%} "
                          f"| {h.turnover / 1e8:,.2f}億円 | {_ratio(h.buy_ratio)} |")
     else:
         lines.append("なし")
     lines += [
         "",
+        "## ファンダ（表の銘柄名をクリックすると、ここに飛ぶ）",
+        "",
+        "決算は Yahoo Finance の四半期決算（前年同期と比べた評価・PER・PBR は最新の株価で計算）、開示は TDnet の直近30日の表題から。"
+        "小型株は数字の誤りや反映の遅れがあるので、決算短信で確かめる。",
+        "",
+    ]
+    order = list(dict.fromkeys(h.code for h in a + b))
+    by_code = {h.code: h for h in a + b}
+    for code in order:
+        kinds = [k for k, rows in (("A", a), ("B", b)) if any(h.code == code for h in rows)]
+        lines += fund_block(by_code[code], kinds)
+    lines += [
         "## 条件",
         "",
         f"- **下げ続けている**: 終値が1年の高値から{FROM_HIGH:.0%}以上下で、{MA_DAYS}日線が{MA_SLOPE_DAYS}営業日前より低い（下向き）。"
@@ -224,6 +304,20 @@ def build(a: list[Hit], b: list[Hit], now: pd.Timestamp, day: pd.Timestamp, scan
 
 def _ratio(v: float) -> str:
     return "-" if v != v else f"{v:.1%}"
+
+
+def attach_fundamentals(hits: list[Hit], bars: dict, now: pd.Timestamp, log=print) -> None:
+    """銘柄ごとに決算データ（分割を補正）と直近30日の開示を付ける。"""
+    from . import core, tdnet
+    from .__main__ import get_funds
+
+    codes = list(dict.fromkeys(h.code for h in hits))
+    funds = get_funds(codes, now)
+    disclosures = tdnet.load(now, log=log)
+    for h in hits:
+        q = core.adjust_splits(funds.get(h.code), bars[h.code].attrs.get("splits", []))
+        h.fund, h.fatal, h.concerns = core.judge(q, h.close, now)
+        h.news = tdnet.classify(disclosures, h.code)
 
 
 def main() -> int:
@@ -258,6 +352,7 @@ def main() -> int:
 
     a, b = ([h for h in rows if not any(w in h.name for w in NOT_STOCK)] for rows in (a, b))  # REIT など
     a.sort(key=lambda h: h.detail["gain"])  # 5日の騰落のマイナスが大きい順
+    attach_fundamentals(a + b, bars, now, log)
     b.sort(key=lambda h: -h.detail["spike"])
     OUT.write_text(build(a, b, now, day, len(closes), len(bottoms)), encoding="utf-8")
     hist = Path("data/screener")

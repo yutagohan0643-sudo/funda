@@ -361,3 +361,20 @@ def test_bottom_sell_exhaustion_rejects_other_shapes():
     for i in range(6, 16):  # その前の10日も陽線ばかり（「出始め」ではない）
         already.iloc[-i, op] = already["Close"].iloc[-i] - 1
     assert bottom.rally_after_bottom(already) is None
+
+
+def test_bottom_report_links_to_fundamentals():
+    from screener import bottom, core, tdnet
+
+    df = _tsubaki()
+    d = bottom.rally_after_bottom(df)
+    h = bottom.Hit("A", "6464", "ツバキ・ナカシマ", 155.0, -0.17, -0.66, d, 0.05, 1e8)
+    h.fund, h.fatal, h.concerns = core.judge(_quarters(), 155.0, pd.Timestamp("2026-12-10"))
+    h.news = tdnet.News(bad=["11/14 下方修正"], earnings=pd.Timestamp("2026-11-13"))
+    nodata = bottom.Hit("B", "9999", "テスト", 100.0, -0.1, -0.4,
+                        dict(spike=4.0, spike_day=pd.Timestamp("2026-12-09"), move=0.01, spike_range=1.0, spike_body=0.01), 0.01, 1e7)
+    md = bottom.build([h], [nodata], pd.Timestamp("2026-12-10 20:00"), pd.Timestamp("2026-12-10"), 3700, 1400)
+    assert "[6464 ツバキ・ナカシマ](#f6464)" in md and '<a id="f6464"></a>' in md  # 表から飛べる
+    assert "増収増益" in md and "11/14 下方修正" in md and "決算発表 11/13" in md
+    assert "[9999 テスト](#f9999)" in md and "決算データが取れなかった" in md
+    assert md.count("[↑ 表に戻る]") == 2
