@@ -173,7 +173,7 @@ def build(a: list[Hit], b: list[Hit], now: pd.Timestamp, day: pd.Timestamp, scan
         f"## A. 売り枯れからの底打ち（{len(a)} 銘柄）",
         "",
         "急落の売りで膨らんだ出来高が細り、最近底をつけて陽線が出始めた。出来高は冷めきらず、少ない量でも集められている。"
-        "模範は 2026/12 のツバキ・ナカシマ（6464）。陽線の多い順、同じなら底からの戻りが大きい順。",
+        "模範は 2026/12 のツバキ・ナカシマ（6464）。5日の騰落のマイナスが大きい順。",
         "",
     ]
     lines += _a_table(a) if a else ["なし"]
@@ -257,7 +257,7 @@ def main() -> int:
     from .core import NOT_STOCK
 
     a, b = ([h for h in rows if not any(w in h.name for w in NOT_STOCK)] for rows in (a, b))  # REIT など
-    a.sort(key=lambda h: (-h.detail["up_days"], -h.detail["from_bottom"]))
+    a.sort(key=lambda h: h.detail["gain"])  # 5日の騰落のマイナスが大きい順
     b.sort(key=lambda h: -h.detail["spike"])
     OUT.write_text(build(a, b, now, day, len(closes), len(bottoms)), encoding="utf-8")
     hist = Path("data/screener")
