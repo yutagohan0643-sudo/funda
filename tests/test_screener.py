@@ -320,7 +320,11 @@ def test_bottom_rally_after_bottom():
     busy.iloc[-30:, busy.columns.get_loc("Volume")] = 1_000_000.0  # 出来高が多いまま（静かでもなく、ピークから減ってもいない）なら対象外
     assert bottom.rally_after_bottom(busy) is None
     tapered = busy.copy()
-    tapered.iloc[-5:, tapered.columns.get_loc("Volume")] = 500_000.0  # 多かった出来高が半分に細ったら「売り枯れ」
+    tapered.iloc[-5:, tapered.columns.get_loc("Volume")] = 500_000.0  # 多かった出来高が半分に細った
+    assert bottom.rally_after_bottom(tapered) is None  # ただしピーク（前の出来高の多い期間）の間に下げていない（売りではない）ので対象外
+    for i in range(30, 25, -1):  # 出来高が2倍に膨らんだ5日間に急落させる → 「売り枯れ」
+        tapered.iloc[-i, tapered.columns.get_loc("Close")] = 1000.0 * (1 - 0.03 * (31 - i))
+        tapered.iloc[-i, tapered.columns.get_loc("Volume")] = 2_000_000.0
     assert bottom.rally_after_bottom(tapered)["dry_kind"] == "ピークから減少"
     # 底が古い（60日の安値が15日より前）なら対象外
     df.iloc[low_i, df.columns.get_loc("Low")] = df["Low"].iloc[low_i - 1]

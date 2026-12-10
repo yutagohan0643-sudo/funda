@@ -8,7 +8,8 @@ A. 底打ちして陽線連発
   - 陽線連発: 最新の日まで陽線（終値 > 始値）が3日以上続いている
   - 出来高の枯渇（売り枯れ）: 次のどちらか
       1. 売りのピークから減った: 直近5日の平均出来高が、直近60日でいちばん多かった5日間の平均の70%以下で、
-         そのピークは陽線が続き始める前（急落で膨らんだ出来高が、底で細ってきた。例: 2026/12 のツバキ・ナカシマ）
+         そのピークは陽線が続き始める前で、ピークの5日間に株価が5%以上下げていた
+         （急落の売りで膨らんだ出来高が、底で細ってきた。例: 2026/12 のツバキ・ナカシマ）
       2. もともと静か: 陽線が続き始める前の20日の平均出来高が、1年の1日の出来高の中央値の80%以下
 
 B. 出来高だけ急増（値動きは変わらないのに、出来高が急に増えた）
@@ -44,6 +45,7 @@ A_DRY_DAYS = 20  # 陽線が続き始める前のこの日数の平均出来高�
 A_DRY_VOL = 0.80  # 1年の1日の出来高の中央値のこの倍率以下（もともと静か）
 A_PEAK_DAYS = 5  # 売りのピーク: 直近60日で、この日数の平均出来高がいちばん多かった期間
 A_FROM_PEAK = 0.70  # 直近5日の平均出来高が、売りのピークのこの倍率以下（売りのピークから減った）
+A_PEAK_DROP = -0.05  # 売りのピークの5日間に、株価がこの割合以上下げている（出来高が膨らんだのは売りで、急落していた）
 
 # ---- B. 出来高だけ急増 ----
 B_RECENT = 3  # 直近の期間
@@ -118,8 +120,11 @@ def rally_after_bottom(df: pd.DataFrame) -> dict | None:
     peak, peak_end = roll.max(), roll.idxmax()
     recent = df["Volume"].tail(A_PEAK_DAYS).mean()
     from_peak = recent / peak if peak > 0 else float("inf")
-    after_peak = df.index.get_loc(peak_end) < len(df) - streak  # ピークは陽線が続き始める前
-    tapering = after_peak and from_peak <= A_FROM_PEAK  # 売りのピークから減った
+    end_i = df.index.get_loc(peak_end)
+    after_peak = end_i < len(df) - streak  # ピークは陽線が続き始める前
+    peak_move = df["Close"].iloc[end_i] / df["Close"].iloc[max(end_i - A_PEAK_DAYS, 0)] - 1
+    selling = peak_move <= A_PEAK_DROP  # ピークは売り（その5日間に急落していた）
+    tapering = after_peak and selling and from_peak <= A_FROM_PEAK  # 売りのピークから減った
     if not (quiet or tapering):  # 出来高が枯れていない
         return None
     start = df["Close"].iloc[-streak - 1]
@@ -204,8 +209,8 @@ def build(a: list[Hit], b: list[Hit], now: pd.Timestamp, day: pd.Timestamp, scan
         "1年の安値の近くである必要はない",
         f"- **A. 底打ちして陽線連発**: 直近{A_LOW_DAYS}日の安値をつけたのが直近{A_LOW_RECENT}営業日以内で、今の終値はその安値より上（底打ち）。"
         f"最新の日まで陽線（終値 > 始値）が{A_STREAK}日以上続いている。出来高が枯れている（売り枯れ）: "
-        f"直近{A_PEAK_DAYS}日の平均出来高が、直近{A_LOW_DAYS}日でいちばん多かった{A_PEAK_DAYS}日間（陽線より前）の{A_FROM_PEAK:.0%}以下"
-        f"（急落で膨らんだ出来高が細ってきた）か、陽線が続き始める前の{A_DRY_DAYS}日の平均出来高が1年の1日の出来高の中央値の"
+        f"直近{A_PEAK_DAYS}日の平均出来高が、直近{A_LOW_DAYS}日でいちばん多かった{A_PEAK_DAYS}日間（陽線より前で、その間に株価が"
+        f"{-A_PEAK_DROP:.0%}以上下げていた）の{A_FROM_PEAK:.0%}以下（急落の売りで膨らんだ出来高が細ってきた）か、陽線が続き始める前の{A_DRY_DAYS}日の平均出来高が1年の1日の出来高の中央値の"
         f"{A_DRY_VOL:.0%}以下（もともと静か）",
         f"- **B. 出来高だけ急増**: 直近{B_RECENT}日のどこかで、出来高が直前{B_BASE}日の平均の{B_SPIKE:g}倍以上。"
         f"直近{B_RECENT}日の騰落は ±{B_MOVE:.0%}以内で、その日の値幅はふだんの{B_RANGE:g}倍以下・実体は{B_BODY:.0%}以下（値は動いていない）",
