@@ -106,7 +106,7 @@ def tdnet_day(d: date) -> list[dict]:
             # 一覧には過去の開示が再掲されることがある。PDF 番号の日付が離れていたら捨てる
             if pdf and re.match(r'\d{4}(\d{8})', pdf.group(1)):
                 pd_ = datetime.strptime(re.match(r'\d{4}(\d{8})', pdf.group(1)).group(1), '%Y%m%d').date()
-                if abs((d - pd_).days) > 3:
+                if abs((d - pd_).days) > 60:  # 決算短信は前もって作った PDF が多い（12/14 に3日では落ちた）
                     continue
             rows.append({'date': f'{d:%Y-%m-%d}', 'time': _clean(t), 'code': _clean(code)[:4], 'name': _clean(name),
                          'title': _clean(title), 'pdf': TDNET + pdf.group(1) if pdf else '',
