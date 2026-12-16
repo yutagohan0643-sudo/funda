@@ -217,12 +217,12 @@ def _name_cells(h: Hit, comments: dict) -> str:
 
 def _a_table(rows: list[Hit], comments: dict | None = None) -> list[str]:
     comments = comments or {}
-    lines = ["| 銘柄 | 見立て | 終値 | 直近5日の陽線 | 5日の騰落 | 底の日 | 底から | 売りのピーク（その間の騰落） "
+    lines = ["| 銘柄 | 見立て | 下がった背景 | 終値 | 直近5日の陽線 | 5日の騰落 | 底の日 | 底から | 売りのピーク（その間の騰落） "
              "| 直近5日の出来高（ピーク比） | 直近5日の出来高（1年の中央値比） | 1年の高値から | 売買代金（60日平均） | 買残/上場 |",
-             "|---|:-:|--:|--:|--:|---|--:|---|--:|--:|--:|--:|--:|"]
+             "|---|:-:|---|--:|--:|--:|---|--:|---|--:|--:|--:|--:|--:|"]
     for h in rows:
         d = h.detail
-        lines.append(f"| {_name_cells(h, comments)} | {h.close:,.0f} | {d['up_days']}日 | {d['gain']:+.1%} | {d['bottom_day']:%m/%d} "
+        lines.append(f"| {_name_cells(h, comments)} | {_why(comments.get(h.code))} | {h.close:,.0f} | {d['up_days']}日 | {d['gain']:+.1%} | {d['bottom_day']:%m/%d} "
                      f"| {d['from_bottom']:+.1%} | {d['peak_day']:%m/%d}まで（{d['peak_move']:+.0%}） | {d['from_peak']:.0%} "
                      f"| {d['vs_year']:.1f}倍 | {h.from_high:+.0%} | {h.turnover / 1e8:,.2f}億円 | {_ratio(h.buy_ratio)} |")
     return lines
@@ -232,7 +232,7 @@ def _why(c: dict | None) -> str:
     """コメントの「背景：」の最初の一文（表に出す下がった理由）。"""
     if not c or "背景：" not in c["text"]:
         return "まだ"
-    parts = [re.sub(r"（[^）]*）", "", x) for x in c["text"].split("背景：", 1)[1].split("。")]  # 表では（）の中を省く
+    parts = [re.sub(r"（(?!推定）)[^）]*）", "", x) for x in c["text"].split("背景：", 1)[1].split("。")]  # 表では（）の中を省く
     t = parts[0]
     if len(t) < 25 and len(parts) > 1 and parts[1]:  # 「11月の急落」だけでは分からないので、次の一文（業績の向き）も出す
         t += "。" + parts[1]
@@ -288,13 +288,13 @@ def build(a: list[Hit], b: list[Hit], now: pd.Timestamp, day: pd.Timestamp, scan
         "",
     ]
     if b:
-        lines += ["| 銘柄 | 見立て | 終値 | 出来高が増えた日 | 出来高（直前20日比） | 直近3日の騰落 | その日の値幅（ふだん比） | その日の実体 "
+        lines += ["| 銘柄 | 見立て | 下がった背景 | 終値 | 出来高が増えた日 | 出来高（直前20日比） | 直近3日の騰落 | その日の値幅（ふだん比） | その日の実体 "
                   "| 60日線の傾き（20日で） | 1年の高値から | 売買代金（60日平均） | 買残/上場 |",
-                  "|---|:-:|--:|---|--:|--:|--:|--:|--:|--:|--:|--:|"]
+                  "|---|:-:|---|--:|---|--:|--:|--:|--:|--:|--:|--:|--:|"]
         cm = comments or {}
         for h in b:
             d = h.detail
-            lines.append(f"| {_name_cells(h, cm)} | {h.close:,.0f} | {d['spike_day']:%m/%d} | {d['spike']:.1f}倍 | {d['move']:+.1%} "
+            lines.append(f"| {_name_cells(h, cm)} | {_why(cm.get(h.code))} | {h.close:,.0f} | {d['spike_day']:%m/%d} | {d['spike']:.1f}倍 | {d['move']:+.1%} "
                          f"| {d['spike_range']:.1f}倍 | {d['spike_body']:.1%} | {h.ma_slope:+.1%} | {h.from_high:+.0%} "
                          f"| {h.turnover / 1e8:,.2f}億円 | {_ratio(h.buy_ratio)} |")
     else:
