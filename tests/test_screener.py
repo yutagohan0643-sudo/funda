@@ -257,7 +257,7 @@ def test_fresh_bars_refetches_then_drops_stale(monkeypatch):
     old = pd.DataFrame({"Close": [1.0]}, index=pd.to_datetime(["2026-11-20"]))
     calls = []
 
-    def fake(codes):
+    def fake(codes, days=400):
         calls.append(list(codes))
         # A は2回目で最新になる。B はずっと古いまま
         return {c: (good if c == "A" and len(calls) > 1 else (good if c == "C" else old)) for c in codes}
@@ -377,3 +377,46 @@ def test_bottom_build_comments_section():
     assert "### 1234 テスト" in md and "○ 本業は好調（推定）" in md
     assert "コメント（10/01・古い）" in md
     assert "| [1234 テスト](#b-1234) | [○](#b-1234) |" in md and '<a id="b-1234"></a>' in md
+
+
+def _weekly_drop_frame(rebound_weeks=(0.12, 0.08, 0.10), drop=0.55):
+    """横ばい→急落→戻しの日足（金曜締めで週足にすると、ジーニーのような形）。"""
+    import numpy as np
+
+    days = pd.bdate_range("2024-01-01", periods=600)
+    price = np.full(len(days), 1000.0)
+    n = len(days)
+    k = n - 5 * (len(rebound_weeks) + 3)
+    price[k:k + 10] = np.linspace(1000, 1000 * (1 - drop), 10)
+    p = 1000 * (1 - drop)
+    price[k + 10:k + 15] = p
+    i = k + 15
+    for r in rebound_weeks:
+        p *= 1 + r
+        price[i:i + 5] = np.linspace(price[i - 1], p, 5)
+        i += 5
+    price[i:] = p
+    return pd.DataFrame({"Open": price, "High": price * 1.01, "Low": price * 0.99, "Close": price, "Volume": 1000.0}, index=days)
+
+
+def test_ema_rebound_finds_drop_and_bounce():
+    from screener.bottom import ema_rebound
+
+    d = ema_rebound(_weekly_drop_frame())
+    assert d is not None
+    assert d["gap"] <= -0.30 and d["rebound"] >= 0.10 and d["to_s"] > 0
+    # 戻しすぎて13週線を超えたら外れる
+    assert ema_rebound(_weekly_drop_frame(rebound_weeks=(0.4, 0.4, 0.4))) is None
+    # 浅い下げは外れる
+    assert ema_rebound(_weekly_drop_frame(drop=0.15)) is None
+
+
+def test_bottom_build_c_section():
+    from screener import bottom as bt
+
+    df = _weekly_drop_frame()
+    d = bt.ema_rebound(df)
+    h = bt.Hit("C", "6562", "ジーニー", float(df["Close"].iloc[-1]), -0.05, -0.4, d, 0.01, 1e7)
+    md = bt.build([], [], pd.Timestamp("2026-12-16 19:00"), pd.Timestamp("2026-12-16"), 10, 5, {}, {}, {}, [h])
+    assert '<a id="t-c"></a>' in md and "## C. 週足の移動平均から離れすぎて戻し始めた（1 銘柄）" in md
+    assert "[6562 ジーニー](#b-6562)" in md and "C 週足の移動平均から戻し始め" in md and "[↑ C の表へ](#t-c)" in md

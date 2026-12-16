@@ -117,10 +117,10 @@ def spark_closes(codes: list[str], rng: str = "3mo") -> dict[str, pd.Series]:
     return out
 
 
-def daily_bars(codes: list[str]) -> dict[str, pd.DataFrame]:
+def daily_bars(codes: list[str], days: int = 400) -> dict[str, pd.DataFrame]:
     from backtest.data import fetch_yahoo
 
-    start = (pd.Timestamp.now() - pd.Timedelta(days=400)).date()  # 52週高値まで見る
+    start = (pd.Timestamp.now() - pd.Timedelta(days=days)).date()  # 既定は52週高値まで見る
     out = {}
     for code in codes:
         try:
@@ -131,13 +131,13 @@ def daily_bars(codes: list[str]) -> dict[str, pd.DataFrame]:
     return out
 
 
-def fresh_bars(codes: list[str], day: pd.Timestamp, retries: int = STALE_RETRIES) -> dict[str, pd.DataFrame]:
+def fresh_bars(codes: list[str], day: pd.Timestamp, retries: int = STALE_RETRIES, days: int = 400) -> dict[str, pd.DataFrame]:
     """日足を取り、最新の営業日 day まで届いていない銘柄は間をおいて取り直す。それでも古ければ外す。
 
     Yahoo はときどき数日前までの日足しか返さないことがある。そのまま使うと、古い日のタッチを
     「最新の営業日のタッチ」として数えてしまう（2026/11/25 の実行で 664 銘柄中 444 銘柄が 11/20 止まりだった）。
     """
-    bars = daily_bars(codes)
+    bars = daily_bars(codes, days)
     for i in range(retries + 1):
         stale = [c for c, df in bars.items() if df.empty or df.index[-1] < day]
         if not stale:
@@ -149,7 +149,7 @@ def fresh_bars(codes: list[str], day: pd.Timestamp, retries: int = STALE_RETRIES
             break
         log(f"日足が {day:%m/%d} まで届かない銘柄を取り直す: {len(stale)} 銘柄（{i + 1}回目）")
         time.sleep(STALE_WAIT)
-        bars.update(daily_bars(stale))
+        bars.update(daily_bars(stale, days))
     return bars
 
 
