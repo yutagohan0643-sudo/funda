@@ -361,3 +361,18 @@ def test_bottom_sell_exhaustion_rejects_other_shapes():
     for i in range(6, 16):  # その前の10日も陽線ばかり（「出始め」ではない）
         already.iloc[-i, op] = already["Close"].iloc[-i] - 1
     assert bottom.rally_after_bottom(already) is None
+
+
+def test_bottom_build_comments_section():
+    from screener import bottom
+    now = pd.Timestamp("2026-12-16 19:00")
+    hit = bottom.Hit("B", "1234", "テスト", 500.0, -0.05, -0.4,
+                     {"spike": 4.0, "spike_day": now, "move": 0.0, "spike_range": 0.5, "spike_body": 0.0}, 0.01, 1e7)
+    old = bottom.Hit("B", "5678", "古い", 300.0, -0.05, -0.4,
+                     {"spike": 3.5, "spike_day": now, "move": 0.0, "spike_range": 0.5, "spike_body": 0.0}, 0.01, 1e7)
+    comments = {"1234": {"date": "2026-12-16", "text": "○ 本業は好調（推定）"},
+                "5678": {"date": "2026-10-01", "text": "前のコメント"}}
+    md = bottom.build([], [hit, old], now, now, 100, 10, {}, {}, comments)
+    assert "## 銘柄ごとのファンダとコメント" in md
+    assert "### 1234 テスト" in md and "○ 本業は好調（推定）" in md
+    assert "コメント（10/01・古い）" in md

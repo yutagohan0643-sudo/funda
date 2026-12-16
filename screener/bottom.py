@@ -57,6 +57,9 @@ B_BODY = 0.02  # 出来高が増えた日の実体が株価のこの割合以下
 
 MIN_TURNOVER = 5_000_000  # 直近60日の平均売買代金（円）
 OUT = Path("screener/大底の異常.md")
+COMMENTS = Path("screener/大底のコメント.json")  # 銘柄ごとの手書きのファンダ分析とコメント（定期実行で Claude が書く）
+COMMENT_OLD_DAYS = 30  # これより古いコメントには「古い」と書く
+FUNDA_FETCH = 30  # 1回の実行で決算データを取り直す銘柄数の上限（大底の銘柄は少ないので多め）
 
 
 @dataclass
@@ -163,7 +166,8 @@ def _a_table(rows: list[Hit]) -> list[str]:
     return lines
 
 
-def build(a: list[Hit], b: list[Hit], now: pd.Timestamp, day: pd.Timestamp, scanned: int, bottoms: int) -> str:
+def build(a: list[Hit], b: list[Hit], now: pd.Timestamp, day: pd.Timestamp, scanned: int, bottoms: int,
+          funda: dict | None = None, news: dict | None = None, comments: dict | None = None) -> str:
     lines = [
         "# 大底の異常",
         "",
@@ -196,6 +200,7 @@ def build(a: list[Hit], b: list[Hit], now: pd.Timestamp, day: pd.Timestamp, scan
                          f"| {h.turnover / 1e8:,.2f}億円 | {_ratio(h.buy_ratio)} |")
     else:
         lines.append("なし")
+    lines += _each(a + b, day, funda or {}, news or {}, comments or {})
     lines += [
         "",
         "## 条件",
@@ -220,6 +225,62 @@ def build(a: list[Hit], b: list[Hit], now: pd.Timestamp, day: pd.Timestamp, scan
         "",
     ]
     return "\n".join(lines)
+
+
+def _funda_line(f) -> str:
+    if f is None or f.quarters is None or f.quarters.empty:
+        return "決算データが取れなかった"
+    parts = []
+    parts.append(f"PER {f.per:.1f}倍" if f.per == f.per else "PER なし（直近1年が赤字）")
+    if f.pbr == f.pbr:
+        parts.append(f"PBR {f.pbr:.2f}倍")
+    if f.market_cap == f.market_cap:
+        parts.append(f"時価総額 {f.market_cap / 1e8:,.0f}億円")
+    s = "・".join(parts)
+    q = []
+    if f.verdict:
+        q.append(f.verdict)
+    if f.rev_yoy == f.rev_yoy:
+        q.append(f"売上 {f.rev_yoy:+.0%}")
+    if f.op_yoy == f.op_yoy:
+        q.append(f"営業利益 {f.op_yoy:+.0%}")
+    if q:
+        s += f"。直近の四半期（{f.period}）は " + "・".join(q) + "（前年同期比）"
+    if f.positives:
+        s += "。良い点：" + "、".join(f.positives)
+    if f.concerns:
+        s += "。懸念：" + "、".join(f.concerns)
+    return s
+
+
+def _each(hits: list[Hit], day: pd.Timestamp, funda: dict, news: dict, comments: dict) -> list[str]:
+    if not hits:
+        return []
+    lines = ["", "## 銘柄ごとのファンダとコメント", "",
+             "**ファンダ（自動）**は Yahoo Finance の四半期決算から毎日計算（小型株は誤りや遅れがあり得る）。**開示（自動）**は直近30日の TDnet の表題から。"
+             "**コメント**は決算短信・開示を読んで書いたファンダ分析と見立て（推定）。新しく出た銘柄のコメントは、次にコメントを書くときに足す。", ""]
+    for h in hits:
+        lines.append(f"### {h.code} {h.name}（{'A 底打ち' if h.kind == 'A' else 'B 出来高だけ急増'}）")
+        lines.append("")
+        lines.append(f"- ファンダ（自動）：{_funda_line(funda.get(h.code))}")
+        n = news.get(h.code)
+        if n is not None:
+            items = ([f"好材料 {x}" for x in n.good] + [f"悪材料 {x}" for x in n.bad])
+            e = f"直近の決算 {n.earnings:%m/%d}" if n.earnings is not None else ""
+            lines.append("- 開示（自動）：" + ("・".join(([e] if e else []) + items) or "直近30日に目立つ開示なし"))
+        c = comments.get(h.code)
+        if c:
+            old = (day - pd.Timestamp(c["date"])).days > COMMENT_OLD_DAYS
+            lines.append(f"- **コメント（{pd.Timestamp(c['date']):%m/%d}{'・古い' if old else ''}）**：{c['text']}")
+        else:
+            lines.append("- コメント：まだ")
+        lines.append("")
+    return lines
+
+
+def load_comments(path: Path = COMMENTS) -> dict:
+    import json
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
 
 
 def _ratio(v: float) -> str:
@@ -259,7 +320,21 @@ def main() -> int:
     a, b = ([h for h in rows if not any(w in h.name for w in NOT_STOCK)] for rows in (a, b))  # REIT など
     a.sort(key=lambda h: h.detail["gain"])  # 5日の騰落のマイナスが大きい順
     b.sort(key=lambda h: -h.detail["spike"])
-    OUT.write_text(build(a, b, now, day, len(closes), len(bottoms)), encoding="utf-8")
+    funda, news = {}, {}
+    try:
+        from . import fundamentals as fm
+        fm.MAX_FETCH_PER_RUN = max(fm.MAX_FETCH_PER_RUN, FUNDA_FETCH)
+        qs = fm.get_all([h.code for h in a + b], log=log)
+        funda = {h.code: fm.evaluate(qs[h.code], h.close) for h in a + b if qs.get(h.code) is not None}
+    except Exception as e:  # ファンダが取れなくても一覧は出す
+        log(f"大底の異常: ファンダの取得に失敗: {e}")
+    try:
+        from . import tdnet
+        disclosures = tdnet.load(now, log=log)
+        news = {h.code: tdnet.classify(disclosures, h.code) for h in a + b}
+    except Exception as e:
+        log(f"大底の異常: 開示の取得に失敗: {e}")
+    OUT.write_text(build(a, b, now, day, len(closes), len(bottoms), funda, news, load_comments()), encoding="utf-8")
     hist = Path("data/screener")
     hist.mkdir(parents=True, exist_ok=True)
     pd.DataFrame([{"kind": h.kind, "code": h.code, "name": h.name, "close": h.close, "ma_slope": round(h.ma_slope, 4),
