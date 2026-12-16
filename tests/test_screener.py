@@ -327,7 +327,7 @@ def _tsubaki():
     return pd.read_csv(Path(__file__).with_name("data_6464_tsubaki.csv"), index_col=0, parse_dates=True)
 
 
-def test_bottom_tsubaki_nakashima_is_model_sell_exhaustion():
+def test_bottom_tsubaki_nakashima_is_model_sell_exhaustion(monkeypatch):
     """売り枯れの模範（2026/12 のツバキ・ナカシマ 6464）を A で拾う。
 
     11/16 から約3週間で 280円 → 145円（-48%）、出来高はふだんの4〜5倍に膨らんだあと、
@@ -337,6 +337,9 @@ def test_bottom_tsubaki_nakashima_is_model_sell_exhaustion():
 
     df = _tsubaki()
     assert bottom.is_bottom(df["Close"]) is not None  # 下げ続けている
+    # 12/10 の時点では陽線が出ただけで、底（12/8 の 136円）のあと押し安値はまだない → 安値の切り上げの条件で外れる
+    assert bottom.rally_after_bottom(df) is None
+    monkeypatch.setattr(bottom, "HL_MIN", 0)  # ここからは、安値の切り上げ以外の条件を確かめる
     r = bottom.rally_after_bottom(df)
     assert r is not None and r["up_days"] == 3
     assert r["from_peak"] <= 0.7 and r["vs_year"] >= 1.2  # 枯れつつも、冷めきっていない
@@ -344,8 +347,10 @@ def test_bottom_tsubaki_nakashima_is_model_sell_exhaustion():
     assert bottom.rally_after_bottom(df.loc[:"2026-12-04"]) is None  # 12/4 は陰線（まだ陽線が出始めていない）
 
 
-def test_bottom_sell_exhaustion_rejects_other_shapes():
+def test_bottom_sell_exhaustion_rejects_other_shapes(monkeypatch):
     from screener import bottom
+
+    monkeypatch.setattr(bottom, "HL_MIN", 0)
 
     vol, op = _tsubaki().columns.get_loc("Volume"), _tsubaki().columns.get_loc("Open")
     dead = _tsubaki()
@@ -399,8 +404,11 @@ def _weekly_drop_frame(rebound_weeks=(0.12, 0.08, 0.10), drop=0.55):
     return pd.DataFrame({"Open": price, "High": price * 1.01, "Low": price * 0.99, "Close": price, "Volume": 1000.0}, index=days)
 
 
-def test_ema_rebound_finds_drop_and_bounce():
+def test_ema_rebound_finds_drop_and_bounce(monkeypatch):
+    from screener import bottom
     from screener.bottom import ema_rebound
+
+    monkeypatch.setattr(bottom, "HL_MIN", 0)  # 合成データは一直線なので押し安値がない
 
     d = ema_rebound(_weekly_drop_frame())
     assert d is not None
@@ -411,8 +419,10 @@ def test_ema_rebound_finds_drop_and_bounce():
     assert ema_rebound(_weekly_drop_frame(drop=0.15)) is None
 
 
-def test_bottom_build_c_section():
+def test_bottom_build_c_section(monkeypatch):
     from screener import bottom as bt
+
+    monkeypatch.setattr(bt, "HL_MIN", 0)
 
     df = _weekly_drop_frame()
     d = bt.ema_rebound(df)
@@ -420,3 +430,27 @@ def test_bottom_build_c_section():
     md = bt.build([], [], pd.Timestamp("2026-12-16 19:00"), pd.Timestamp("2026-12-16"), 10, 5, {}, {}, {}, [h])
     assert '<a id="t-c"></a>' in md and "## C. 週足の移動平均から離れすぎて戻し始めた（1 銘柄）" in md
     assert "[6562 ジーニー](#b-6562)" in md and "C 週足の移動平均から戻し始め" in md and "[↑ C の表へ](#t-c)" in md
+
+
+def test_rising_lows_geniee():
+    """ジーニー（6562）の 2026/11〜12 の日足の安値。底 477円（11/26）→ 押し安値 478（11/30）→ 535（12/9）→ 563（12/11）と切り上がる。"""
+    from screener import bottom
+
+    days = pd.to_datetime(["2026-11-24", "2026-11-25", "2026-11-26", "2026-11-27", "2026-11-30", "2026-12-01", "2026-12-02",
+                           "2026-12-03", "2026-12-04", "2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11",
+                           "2026-12-14", "2026-12-15"])
+    low = [521, 483, 477, 489, 478, 480, 501, 525, 556, 546, 535, 557, 575, 563, 596, 629]
+    df = pd.DataFrame({"Low": [float(x) for x in low]}, index=days)
+    r = bottom.rising_lows(df, pd.Timestamp("2026-11-26"))
+    assert r is not None and [v for _, v in r] == [478.0, 535.0, 563.0]
+    # 押し安値が前を割ったら（535 → 530）切り上がっていない
+    broken = df.copy()
+    broken.loc["2026-12-11", "Low"] = 530.0
+    assert bottom.rising_lows(broken, pd.Timestamp("2026-11-26")) is None
+    # いちばん新しい押し安値（563）を今日割ったら外れる
+    fell = df.copy()
+    fell.loc["2026-12-15", "Low"] = 560.0
+    assert bottom.rising_lows(fell, pd.Timestamp("2026-11-26")) is None
+    # 底のあと陽線が続いているだけ（押し安値がない）は外れる
+    up = pd.DataFrame({"Low": [500.0, 477.0, 490.0, 510.0, 530.0]}, index=days[:5])
+    assert bottom.rising_lows(up, days[1]) is None
