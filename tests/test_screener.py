@@ -376,3 +376,4 @@ def test_bottom_build_comments_section():
     assert "## 銘柄ごとのファンダとコメント" in md
     assert "### 1234 テスト" in md and "○ 本業は好調（推定）" in md
     assert "コメント（10/01・古い）" in md
+    assert "| [1234 テスト](#b-1234) | [○](#b-1234) |" in md and '<a id="b-1234"></a>' in md

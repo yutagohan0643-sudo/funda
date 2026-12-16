@@ -23,6 +23,7 @@ B. 出来高だけ急増（値動きは変わらないのに、出来高が急�
 
 from __future__ import annotations
 
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -154,13 +155,26 @@ def silent_volume(df: pd.DataFrame) -> dict | None:
                 spike_range=float(recent.loc[spike_day, "range"] / base_range), spike_body=float(recent.loc[spike_day, "body"]))
 
 
-def _a_table(rows: list[Hit]) -> list[str]:
-    lines = ["| 銘柄 | 終値 | 直近5日の陽線 | 5日の騰落 | 底の日 | 底から | 売りのピーク（その間の騰落） "
+def _anchor(code: str) -> str:
+    return f"b-{code.lower()}"
+
+
+def _name_cells(h: Hit, comments: dict) -> str:
+    """表の「銘柄」（下の説明へのリンク）と「見立て」（コメントの ○△✕）。"""
+    c = comments.get(h.code)
+    m = re.match(r"[○△✕](?:→[○△✕])?", c["text"].strip()) if c else None
+    mark = m.group(0) if m else ("あり" if c else "まだ")
+    return f"[{h.code} {h.name}](#{_anchor(h.code)}) | [{mark}](#{_anchor(h.code)})"
+
+
+def _a_table(rows: list[Hit], comments: dict | None = None) -> list[str]:
+    comments = comments or {}
+    lines = ["| 銘柄 | 見立て | 終値 | 直近5日の陽線 | 5日の騰落 | 底の日 | 底から | 売りのピーク（その間の騰落） "
              "| 直近5日の出来高（ピーク比） | 直近5日の出来高（1年の中央値比） | 1年の高値から | 売買代金（60日平均） | 買残/上場 |",
-             "|---|--:|--:|--:|---|--:|---|--:|--:|--:|--:|--:|"]
+             "|---|:-:|--:|--:|--:|---|--:|---|--:|--:|--:|--:|--:|"]
     for h in rows:
         d = h.detail
-        lines.append(f"| {h.code} {h.name} | {h.close:,.0f} | {d['up_days']}日 | {d['gain']:+.1%} | {d['bottom_day']:%m/%d} "
+        lines.append(f"| {_name_cells(h, comments)} | {h.close:,.0f} | {d['up_days']}日 | {d['gain']:+.1%} | {d['bottom_day']:%m/%d} "
                      f"| {d['from_bottom']:+.1%} | {d['peak_day']:%m/%d}まで（{d['peak_move']:+.0%}） | {d['from_peak']:.0%} "
                      f"| {d['vs_year']:.1f}倍 | {h.from_high:+.0%} | {h.turnover / 1e8:,.2f}億円 | {_ratio(h.buy_ratio)} |")
     return lines
@@ -174,14 +188,21 @@ def build(a: list[Hit], b: list[Hit], now: pd.Timestamp, day: pd.Timestamp, scan
         f"更新: {now:%Y-%m-%d %H:%M}（日本時間）　{day:%Y-%m-%d} の終値まで。対象 {scanned:,} 銘柄のうち、下げ続けている（1年の高値から"
         f"{FROM_HIGH:.0%}以上下・60日線が下向き）のは {bottoms:,} 銘柄。そのうち、いつもと違う動きが出たもの。",
         "",
+        "**銘柄名か「見立て」を押すと、下の[銘柄ごとのファンダとコメント](#each)に飛ぶ**。見立ては決算短信・開示を読んだコメントの評価"
+        "（○ 業績は崩れていない・下げすぎ／△ どちらとも／✕ 業績が悪くなっている途中。推定）。「まだ」はコメントをまだ書いていない銘柄。",
+        "",
+        '<a id="t-a"></a>',
+        "",
         f"## A. 売り枯れからの底打ち（{len(a)} 銘柄）",
         "",
         "急落の売りで膨らんだ出来高が細り、最近底をつけて陽線が出始めた。出来高は冷めきらず、少ない量でも集められている。"
         "模範は 2026/12 のツバキ・ナカシマ（6464）。5日の騰落のマイナスが大きい順。",
         "",
     ]
-    lines += _a_table(a) if a else ["なし"]
+    lines += _a_table(a, comments) if a else ["なし"]
     lines += [
+        "",
+        '<a id="t-b"></a>',
         "",
         f"## B. 出来高だけ急増（{len(b)} 銘柄）",
         "",
@@ -190,12 +211,13 @@ def build(a: list[Hit], b: list[Hit], now: pd.Timestamp, day: pd.Timestamp, scan
         "",
     ]
     if b:
-        lines += ["| 銘柄 | 終値 | 出来高が増えた日 | 出来高（直前20日比） | 直近3日の騰落 | その日の値幅（ふだん比） | その日の実体 "
+        lines += ["| 銘柄 | 見立て | 終値 | 出来高が増えた日 | 出来高（直前20日比） | 直近3日の騰落 | その日の値幅（ふだん比） | その日の実体 "
                   "| 60日線の傾き（20日で） | 1年の高値から | 売買代金（60日平均） | 買残/上場 |",
-                  "|---|--:|---|--:|--:|--:|--:|--:|--:|--:|--:|"]
+                  "|---|:-:|--:|---|--:|--:|--:|--:|--:|--:|--:|--:|"]
+        cm = comments or {}
         for h in b:
             d = h.detail
-            lines.append(f"| {h.code} {h.name} | {h.close:,.0f} | {d['spike_day']:%m/%d} | {d['spike']:.1f}倍 | {d['move']:+.1%} "
+            lines.append(f"| {_name_cells(h, cm)} | {h.close:,.0f} | {d['spike_day']:%m/%d} | {d['spike']:.1f}倍 | {d['move']:+.1%} "
                          f"| {d['spike_range']:.1f}倍 | {d['spike_body']:.1%} | {h.ma_slope:+.1%} | {h.from_high:+.0%} "
                          f"| {h.turnover / 1e8:,.2f}億円 | {_ratio(h.buy_ratio)} |")
     else:
@@ -256,10 +278,12 @@ def _funda_line(f) -> str:
 def _each(hits: list[Hit], day: pd.Timestamp, funda: dict, news: dict, comments: dict) -> list[str]:
     if not hits:
         return []
-    lines = ["", "## 銘柄ごとのファンダとコメント", "",
+    lines = ["", '<a id="each"></a>', "", "## 銘柄ごとのファンダとコメント", "",
              "**ファンダ（自動）**は Yahoo Finance の四半期決算から毎日計算（小型株は誤りや遅れがあり得る）。**開示（自動）**は直近30日の TDnet の表題から。"
              "**コメント**は決算短信・開示を読んで書いたファンダ分析と見立て（推定）。新しく出た銘柄のコメントは、次にコメントを書くときに足す。", ""]
     for h in hits:
+        lines.append(f'<a id="{_anchor(h.code)}"></a>')
+        lines.append("")
         lines.append(f"### {h.code} {h.name}（{'A 底打ち' if h.kind == 'A' else 'B 出来高だけ急増'}）")
         lines.append("")
         lines.append(f"- ファンダ（自動）：{_funda_line(funda.get(h.code))}")
@@ -274,6 +298,8 @@ def _each(hits: list[Hit], day: pd.Timestamp, funda: dict, news: dict, comments:
             lines.append(f"- **コメント（{pd.Timestamp(c['date']):%m/%d}{'・古い' if old else ''}）**：{c['text']}")
         else:
             lines.append("- コメント：まだ")
+        lines.append("")
+        lines.append(f"[↑ 表へ](#t-{h.kind.lower()})")
         lines.append("")
     return lines
 
