@@ -26,6 +26,10 @@ C. 週足の移動平均から離れすぎて戻し始めた（模範: 2026/12 �
   - 今もいちばん新しい押し安値を割っていない（陽線が出ただけ・戻しただけでは入れない）
   - または、押さずに一直線に戻している銘柄は、直近2日続けて安値が前の日より高い（2026/12/19 に足した。日本MDM・ツバキ・ナカシマの形）
 
+規模と需給（2026/12/19 にユーザーが「時価総額・浮動株・出来高が大事」と決めた）
+  - 表と銘柄ごとの欄に、時価総額・浮動株（株数・上場株数の何%・時価）・最新の日の出来高（20日平均の何倍・浮動株の何%）を出し、CSV にも残す
+  - 株数・浮動株は Yahoo Finance（data/screener/shares.json に30日保存）。出来高は日足から
+
 絞り込み: 直近60日の平均売買代金が500万円以上（売買がほぼない銘柄は外す）
 
 流れ: Yahoo の spark で全銘柄の終値（1年分）をまとめて取り、下げ続けている銘柄だけ日足（始値・高値・安値・出来高）を取って A・B を確かめる。
@@ -97,6 +101,78 @@ class Hit:
     detail: dict
     buy_ratio: float
     turnover: float
+    shares: float = float("nan")  # 発行済み株数（Yahoo）
+    float_shares: float = float("nan")  # 浮動株（Yahoo。大株主・役員などの固定の株を除いた、市場で売り買いされる株）
+    vol: float = float("nan")  # 最新の日の出来高（株）
+    vol20: float = float("nan")  # 直近20日の平均出来高（株）
+
+    @property
+    def mcap(self) -> float:
+        return self.close * self.shares
+
+
+def _oku(v: float) -> str:
+    return "-" if v != v else (f"{v / 1e8:,.0f}億円" if v >= 1e9 else f"{v / 1e8:,.1f}億円")
+
+
+def _shares_text(v: float) -> str:
+    return "-" if v != v else (f"{v / 1e8:,.2f}億株" if v >= 1e8 else f"{v / 1e4:,.0f}万株")
+
+
+def _size_cells(h: "Hit") -> str:
+    """表の右の「規模と需給」の列：時価総額・浮動株・出来高・売買代金・買残/上場。"""
+    if h.float_shares == h.float_shares and h.shares == h.shares and h.shares > 0:
+        fl = f"{_shares_text(h.float_shares)}（{h.float_shares / h.shares:.0%}・{_oku(h.float_shares * h.close)}）"
+    else:
+        fl = "-"
+    if h.vol == h.vol:
+        v = f"{_shares_text(h.vol)}（20日平均の{h.vol / h.vol20:.1f}倍" if h.vol20 > 0 else f"{_shares_text(h.vol)}（"
+        v += f"・浮動株の{h.vol / h.float_shares:.2%}）" if h.float_shares == h.float_shares and h.float_shares > 0 else "）"
+        v = v.replace("（）", "")
+    else:
+        v = "-"
+    return f"{_oku(h.mcap)} | {fl} | {v} | {h.turnover / 1e8:,.2f}億円 | {_ratio(h.buy_ratio)}"
+
+
+SIZE_HEAD = "| 時価総額 | 浮動株（上場株数の何%・時価） | 出来高（最新の日。20日平均の何倍・浮動株の何%） | 売買代金（60日平均） | 買残/上場 |"
+SIZE_ALIGN = "--:|--:|--:|--:|--:|"
+SHARES_CACHE = Path("data/screener/shares.json")  # 株数・浮動株（Yahoo）の保存先
+SHARES_REFRESH_DAYS = 30  # 保存してからこの日数以内なら問い合わせない
+
+
+def share_info(codes: list[str], now: pd.Timestamp, path: Path = SHARES_CACHE, log=print) -> dict:
+    """銘柄ごとの発行済み株数と浮動株（Yahoo Finance）。{コード: {"shares", "float", "date"}}。取れなければ入れない。"""
+    import json
+    cache = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    todo = [c for c in codes if c not in cache or (now - pd.Timestamp(cache[c]["date"])).days > SHARES_REFRESH_DAYS]
+    if todo:
+        try:
+            import yfinance as yf
+            for code in todo:
+                try:
+                    info = yf.Ticker(f"{code}.T").info
+                except Exception as e:  # 1銘柄の失敗で止めない
+                    log(f"大底の異常: {code} の株数が取れなかった: {e}")
+                    continue
+                sh, fl = info.get("sharesOutstanding"), info.get("floatShares")
+                if sh or fl:
+                    cache[code] = {"shares": sh, "float": fl, "date": f"{now:%Y-%m-%d}"}
+        except ImportError:
+            log("大底の異常: yfinance がないので浮動株を取れない")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(cache, ensure_ascii=False, indent=0, sort_keys=True) + "\n", encoding="utf-8")
+    return {c: cache[c] for c in codes if c in cache}
+
+
+def fill_size(hits: list["Hit"], info: dict, funda: dict | None = None) -> None:
+    """株数・浮動株を Hit に入れる（Yahoo の info が無ければ決算データの株数）。"""
+    for h in hits:
+        i = info.get(h.code, {})
+        sh = i.get("shares")
+        if not sh and funda and funda.get(h.code) is not None and funda[h.code].market_cap == funda[h.code].market_cap:
+            sh = funda[h.code].market_cap / funda[h.code].close
+        h.shares = float(sh) if sh else float("nan")
+        h.float_shares = float(i["float"]) if i.get("float") else float("nan")
 
 
 def is_bottom(c: pd.Series) -> tuple[float, float] | None:
@@ -271,13 +347,13 @@ def _name_cells(h: Hit, comments: dict) -> str:
 def _a_table(rows: list[Hit], comments: dict | None = None) -> list[str]:
     comments = comments or {}
     lines = ["| 銘柄 | 見立て | 下がった背景 | 終値 | 安値の切り上げ（底→押し安値） | 直近5日の陽線 | 5日の騰落 | 底の日 | 底から | 売りのピーク（その間の騰落） "
-             "| 直近5日の出来高（ピーク比） | 直近5日の出来高（1年の中央値比） | 1年の高値から | 売買代金（60日平均） | 買残/上場 |",
-             "|---|:-:|---|--:|---|--:|--:|---|--:|---|--:|--:|--:|--:|--:|"]
+             "| 直近5日の出来高（ピーク比） | 直近5日の出来高（1年の中央値比） | 1年の高値から " + SIZE_HEAD,
+             "|---|:-:|---|--:|---|--:|--:|---|--:|---|--:|--:|--:|" + SIZE_ALIGN]
     for h in rows:
         d = h.detail
         lines.append(f"| {_name_cells(h, comments)} | {_why(comments.get(h.code))} | {h.close:,.0f} | {_lows_text(d['lows'], h.close / (1 + d['from_bottom']))} | {d['up_days']}日 | {d['gain']:+.1%} | {d['bottom_day']:%m/%d} "
                      f"| {d['from_bottom']:+.1%} | {d['peak_day']:%m/%d}まで（{d['peak_move']:+.0%}） | {d['from_peak']:.0%} "
-                     f"| {d['vs_year']:.1f}倍 | {h.from_high:+.0%} | {h.turnover / 1e8:,.2f}億円 | {_ratio(h.buy_ratio)} |")
+                     f"| {d['vs_year']:.1f}倍 | {h.from_high:+.0%} | {_size_cells(h)} |")
     return lines
 
 
@@ -301,14 +377,14 @@ def _why(c: dict | None) -> str:
 def _c_table(rows: list[Hit], comments: dict | None = None) -> list[str]:
     comments = comments or {}
     lines = ["| 銘柄 | 見立て | 下がった背景 | 終値 | 安値の切り上げ（底→押し安値） | 底の週 | 底の安値（13週線から） | 底から | 戻した週 | 13週線まで | 26週線まで | 52週線まで "
-             "| 週足MACD | 1年の高値から | 売買代金（60日平均） | 買残/上場 |",
-             "|---|:-:|---|--:|---|---|--:|--:|--:|--:|--:|--:|---|--:|--:|--:|"]
+             "| 週足MACD | 1年の高値から " + SIZE_HEAD,
+             "|---|:-:|---|--:|---|---|--:|--:|--:|--:|--:|--:|---|--:|" + SIZE_ALIGN]
     for h in rows:
         d = h.detail
         lines.append(f"| {_name_cells(h, comments)} | {_why(comments.get(h.code))} | {h.close:,.0f} | {_lows_text(d['lows'], d['low'])} | {d['low_week']:%m/%d}の週 | {d['low']:,.0f}（{d['gap']:+.0%}） "
                      f"| {d['rebound']:+.0%} | {d['up_weeks']}週 | {d['to_s']:+.0%}（{d['ema_s']:,.0f}） | {d['to_m']:+.0%}（{d['ema_m']:,.0f}） "
                      f"| {d['to_l']:+.0%}（{d['ema_l']:,.0f}） | {'下げが縮む' if d['hist_up'] else '下げが広がる'} "
-                     f"| {h.from_high:+.0%} | {h.turnover / 1e8:,.2f}億円 | {_ratio(h.buy_ratio)} |")
+                     f"| {h.from_high:+.0%} | {_size_cells(h)} |")
     return lines
 
 
@@ -348,14 +424,14 @@ def build(a: list[Hit], b: list[Hit], now: pd.Timestamp, day: pd.Timestamp, scan
     ]
     if b:
         lines += ["| 銘柄 | 見立て | 下がった背景 | 終値 | 出来高が増えた日 | 出来高（直前20日比） | 直近3日の騰落 | その日の値幅（ふだん比） | その日の実体 "
-                  "| 60日線の傾き（20日で） | 1年の高値から | 売買代金（60日平均） | 買残/上場 |",
-                  "|---|:-:|---|--:|---|--:|--:|--:|--:|--:|--:|--:|--:|"]
+                  "| 60日線の傾き（20日で） | 1年の高値から " + SIZE_HEAD,
+                  "|---|:-:|---|--:|---|--:|--:|--:|--:|--:|--:|" + SIZE_ALIGN]
         cm = comments or {}
         for h in b:
             d = h.detail
             lines.append(f"| {_name_cells(h, cm)} | {_why(cm.get(h.code))} | {h.close:,.0f} | {d['spike_day']:%m/%d} | {d['spike']:.1f}倍 | {d['move']:+.1%} "
                          f"| {d['spike_range']:.1f}倍 | {d['spike_body']:.1%} | {h.ma_slope:+.1%} | {h.from_high:+.0%} "
-                         f"| {h.turnover / 1e8:,.2f}億円 | {_ratio(h.buy_ratio)} |")
+                         f"| {_size_cells(h)} |")
     else:
         lines.append("なし")
     lines += [
@@ -395,6 +471,8 @@ def build(a: list[Hit], b: list[Hit], now: pd.Timestamp, day: pd.Timestamp, scan
         "## 見方",
         "",
         "- どちらも「何かが起きている」サインで、上がるとは限らない。B は売り抜けのこともある",
+        "- 時価総額が小さく浮動株が少ないほど、少しの買いでも大きく動く（軽い）。出来高が浮動株の何%かは、浮いている株がどれだけ回っているかの目安"
+        "（浮動株は Yahoo Finance の値で、大株主の売り買いで変わる。決算短信・大株主の開示で確かめる）",
         "- 理由は TDnet の開示・大株主の変化・信用残の動き（信用残ウォッチ）で確かめる",
         "",
         "過去の結果は `data/screener/bottom_YYYYMMDD.csv`。基準値は `screener/bottom.py` の上の方。",
@@ -429,6 +507,24 @@ def _funda_line(f) -> str:
     return s
 
 
+def _size_line(h: "Hit") -> str:
+    parts = [f"時価総額 {_oku(h.mcap)}"]
+    if h.float_shares == h.float_shares:
+        r = f"・上場株数の{h.float_shares / h.shares:.0%}" if h.shares == h.shares and h.shares > 0 else ""
+        parts.append(f"浮動株 {_shares_text(h.float_shares)}（時価 {_oku(h.float_shares * h.close)}{r}）")
+    else:
+        parts.append("浮動株 不明")
+    if h.vol == h.vol:
+        v = f"出来高 {_shares_text(h.vol)}（最新の日）・20日平均 {_shares_text(h.vol20)}"
+        if h.float_shares == h.float_shares and h.float_shares > 0:
+            v += f"（1日に浮動株の{h.vol20 / h.float_shares:.2%}が売り買いされる）"
+        parts.append(v)
+    parts.append(f"売買代金 {h.turnover / 1e8:,.2f}億円（60日平均）")
+    if h.buy_ratio == h.buy_ratio:
+        parts.append(f"信用買残 上場株数の{h.buy_ratio:.1%}")
+    return "・".join(parts)
+
+
 def _each(hits: list[Hit], day: pd.Timestamp, funda: dict, news: dict, comments: dict) -> list[str]:
     if not hits:
         return []
@@ -448,6 +544,7 @@ def _each(hits: list[Hit], day: pd.Timestamp, funda: dict, news: dict, comments:
         lines.append("")
         lines.append(f"### {h.code} {h.name}（{'・'.join(label[k] for k in kinds[h.code])}）")
         lines.append("")
+        lines.append(f"- 規模と需給（自動）：{_size_line(h)}")
         lines.append(f"- ファンダ（自動）：{_funda_line(funda.get(h.code))}")
         n = news.get(h.code)
         if n is not None:
@@ -469,6 +566,14 @@ def _each(hits: list[Hit], day: pd.Timestamp, funda: dict, news: dict, comments:
 def load_comments(path: Path = COMMENTS) -> dict:
     import json
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
+def volumes(df: pd.DataFrame) -> dict:
+    return dict(vol=float(df["Volume"].iloc[-1]), vol20=float(df["Volume"].tail(20).mean()))
+
+
+def _round(v: float):
+    return None if v != v else round(v)
 
 
 def _ratio(v: float) -> str:
@@ -499,7 +604,7 @@ def main() -> int:
             d = fn(df)
             if d:
                 out.append(Hit(kind, code, df.attrs.get("name", code), float(df["Close"].iloc[-1]), *bottoms[code], d,
-                               float(uni.loc[code, "buy_ratio"]), turnover))
+                               float(uni.loc[code, "buy_ratio"]), turnover, **volumes(df)))
     jp = names.get([h.code for h in a + b + cc], log=log)
     for h in a + b + cc:
         h.name = jp.get(h.code, h.name)
@@ -523,11 +628,18 @@ def main() -> int:
         news = {h.code: tdnet.classify(disclosures, h.code) for h in a + b + cc}
     except Exception as e:
         log(f"大底の異常: 開示の取得に失敗: {e}")
+    try:
+        fill_size(a + b + cc, share_info(sorted({h.code for h in a + b + cc}), now, log=log), funda)
+    except Exception as e:
+        log(f"大底の異常: 株数・浮動株の取得に失敗: {e}")
     OUT.write_text(build(a, b, now, day, len(closes), len(bottoms), funda, news, load_comments(), cc), encoding="utf-8")
     hist = Path("data/screener")
     hist.mkdir(parents=True, exist_ok=True)
     pd.DataFrame([{"kind": h.kind, "code": h.code, "name": h.name, "close": h.close, "ma_slope": round(h.ma_slope, 4),
                    "from_high": round(h.from_high, 4), "buy_ratio": h.buy_ratio, "turnover": round(h.turnover),
+                   "market_cap": _round(h.mcap), "shares": _round(h.shares), "float_shares": _round(h.float_shares),
+                   "float_ratio": round(h.float_shares / h.shares, 4) if h.shares > 0 and h.float_shares == h.float_shares else None,
+                   "volume": _round(h.vol), "volume20": _round(h.vol20),
                    **{k: (v.date() if isinstance(v, pd.Timestamp) else v if isinstance(v, (str, bool)) else _lows_text(v)
                          if isinstance(v, list) else round(v, 4))
                       for k, v in h.detail.items()}}

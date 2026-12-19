@@ -469,3 +469,15 @@ def test_rising_lows_straight_run_mdm():
     # 今日の安値が前の日を割ったら（一直線が途切れ、押し安値もまだ1つ）外れる
     df.loc["2026-12-18", "Low"] = 240.0
     assert bottom.rising_lows(df, pd.Timestamp("2026-12-11")) is None
+
+
+def test_bottom_size_cells_and_line():
+    from screener import bottom as bt
+    h = bt.Hit("A", "7600", "日本MDM", 260.0, -0.05, -0.4, {}, 0.02, 1e8,
+               shares=26_353_536, float_shares=14_892_647, vol=500_000, vol20=250_000)
+    cells = bt._size_cells(h)
+    assert cells.startswith("69億円 | 1,489万株（57%・39億円） | 50万株（20日平均の2.0倍・浮動株の3.36%）")
+    assert "浮動株 1,489万株" in bt._size_line(h)
+    blank = bt.Hit("B", "1234", "x", 100.0, 0, 0, {}, float("nan"), 1e7)
+    assert bt._size_cells(blank) == "- | - | - | 0.10億円 | -"
+    assert "浮動株 不明" in bt._size_line(blank)
