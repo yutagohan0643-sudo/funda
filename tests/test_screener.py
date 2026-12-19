@@ -481,3 +481,14 @@ def test_bottom_size_cells_and_line():
     blank = bt.Hit("B", "1234", "x", 100.0, 0, 0, {}, float("nan"), 1e7)
     assert bt._size_cells(blank) == "- | - | -"
     assert "浮動株 不明" in bt._size_line(blank)
+
+
+def test_bottom_build_sorts_by_market_cap():
+    from screener import bottom as bt
+    now = pd.Timestamp("2026-12-16 19:00")
+    d = {"spike": 4.0, "spike_day": now, "move": 0.0, "spike_range": 0.5, "spike_body": 0.0}
+    big = bt.Hit("C", "1111", "大きい", 1000.0, 0, -0.4, d, 0.01, 1e7, shares=1e8)
+    small = bt.Hit("C", "2222", "小さい", 100.0, 0, -0.4, d, 0.01, 1e7, shares=1e6)
+    unknown = bt.Hit("C", "3333", "不明", 100.0, 0, -0.4, d, 0.01, 1e7)
+    md = bt.build([], [], now, now, 10, 5, {}, {}, {}, [unknown, big, small])
+    assert md.index("[2222 小さい]") < md.index("[1111 大きい]") < md.index("[3333 不明]")

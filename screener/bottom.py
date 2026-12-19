@@ -394,10 +394,16 @@ def _a_table(rows: list[Hit], comments: dict | None = None) -> list[str]:
     return lines
 
 
+def _by_mcap(h: "Hit") -> tuple:
+    """時価総額の小さい順（分からない銘柄は最後）。"""
+    m = h.mcap
+    return (m != m, m if m == m else 0.0)
+
+
 def build(a: list[Hit], b: list[Hit], now: pd.Timestamp, day: pd.Timestamp, scanned: int, bottoms: int,
           funda: dict | None = None, news: dict | None = None, comments: dict | None = None,
           c: list[Hit] | None = None) -> str:
-    c = c or []
+    a, b, c = (sorted(x or [], key=_by_mcap) for x in (a, b, c))  # どの型も時価総額の小さい順（2026/12/19 にユーザーが決めた）
     lines = [
         "# 大底の異常",
         "",
@@ -414,7 +420,7 @@ def build(a: list[Hit], b: list[Hit], now: pd.Timestamp, day: pd.Timestamp, scan
         f"## A. 週足の移動平均から離れすぎて戻し始めた（{len(a)} 銘柄）",
         "",
         f"週足の{A_EMA[0]}週線（指数平滑移動平均）から{-A_GAP:.0%}以上下に離れて底をつけ、戻し始め、日足の安値も切り上がり始めた。まだ{A_EMA[0]}週線より下で、"
-        f"戻りの目安は{A_EMA[0]}週線・{A_EMA[1]}週線。模範は 2026/12 のジーニー（6562）。{A_EMA[0]}週線までの余地が大きい順。"
+        f"戻りの目安は{A_EMA[0]}週線・{A_EMA[1]}週線。模範は 2026/12 のジーニー（6562）。時価総額の小さい順。"
         "市場全体が急落したあとは、同じ形の銘柄がまとめて出る（その分、個別の理由の確認が大事）。",
         "",
     ]
@@ -426,7 +432,7 @@ def build(a: list[Hit], b: list[Hit], now: pd.Timestamp, day: pd.Timestamp, scan
         f"## B. 売り枯れからの底打ち（{len(b)} 銘柄）",
         "",
         "急落の売りで膨らんだ出来高が細り、最近底をつけて陽線が出始め、**安値も切り上がり始めた**（陽線だけでなく、押し安値が2回以上続けて前より高い）。出来高は冷めきらず、少ない量でも集められている。"
-        "模範は 2026/12 のツバキ・ナカシマ（6464）。5日の騰落のマイナスが大きい順。",
+        "模範は 2026/12 のツバキ・ナカシマ（6464）。時価総額の小さい順。",
         "",
     ]
     lines += _b_table(b, comments) if b else ["なし"]
@@ -437,7 +443,7 @@ def build(a: list[Hit], b: list[Hit], now: pd.Timestamp, day: pd.Timestamp, scan
         f"## C. 出来高だけ急増（{len(c)} 銘柄）",
         "",
         "値動きは変わらないのに、出来高だけが急に増えた。大きな売り買いがぶつかって値が動いていない。大口の買い集め（または売り抜け）の可能性。"
-        "出来高の増え方が大きい順。",
+        "時価総額の小さい順。",
         "",
     ]
     if c:
@@ -617,9 +623,6 @@ def main() -> int:
     from .core import NOT_STOCK
 
     a, b, c = ([h for h in rows if not any(w in h.name for w in NOT_STOCK)] for rows in (a, b, c))  # REIT など
-    a.sort(key=lambda h: -h.detail["to_s"])  # 13週線までの余地が大きい順
-    b.sort(key=lambda h: h.detail["gain"])  # 5日の騰落のマイナスが大きい順
-    c.sort(key=lambda h: -h.detail["spike"])
     funda, news = {}, {}
     try:
         from . import fundamentals as fm
