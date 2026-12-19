@@ -308,7 +308,7 @@ def test_bottom_silent_volume():
     df.iloc[-2, df.columns.get_loc("Volume")] = 1_500_000.0  # 5倍に増えたが値は動かない
     r = bottom.silent_volume(df)
     assert r is not None and r["spike"] >= 3 and abs(r["move"]) <= 0.03
-    df.iloc[-1, df.columns.get_loc("Close")] = 1100.0  # 値も動いたら B ではない
+    df.iloc[-1, df.columns.get_loc("Close")] = 1100.0  # 値も動いたら C ではない
     assert bottom.silent_volume(df) is None
 
 
@@ -328,7 +328,7 @@ def _tsubaki():
 
 
 def test_bottom_tsubaki_nakashima_is_model_sell_exhaustion(monkeypatch):
-    """売り枯れの模範（2026/12 のツバキ・ナカシマ 6464）を A で拾う。
+    """売り枯れの模範（2026/12 のツバキ・ナカシマ 6464）を B で拾う。
 
     11/16 から約3週間で 280円 → 145円（-48%）、出来高はふだんの4〜5倍に膨らんだあと、
     底で売りのピークの約3分の2に細りつつ、ふだんの2倍以上は保ち、12/8〜12/10 に陽線が出始めた。
@@ -370,13 +370,13 @@ def test_bottom_sell_exhaustion_rejects_other_shapes(monkeypatch):
 def test_bottom_build_comments_section():
     from screener import bottom
     now = pd.Timestamp("2026-12-16 19:00")
-    hit = bottom.Hit("B", "1234", "テスト", 500.0, -0.05, -0.4,
+    hit = bottom.Hit("C", "1234", "テスト", 500.0, -0.05, -0.4,
                      {"spike": 4.0, "spike_day": now, "move": 0.0, "spike_range": 0.5, "spike_body": 0.0}, 0.01, 1e7)
-    old = bottom.Hit("B", "5678", "古い", 300.0, -0.05, -0.4,
+    old = bottom.Hit("C", "5678", "古い", 300.0, -0.05, -0.4,
                      {"spike": 3.5, "spike_day": now, "move": 0.0, "spike_range": 0.5, "spike_body": 0.0}, 0.01, 1e7)
     comments = {"1234": {"date": "2026-12-16", "text": "○ 本業は好調（推定）"},
                 "5678": {"date": "2026-10-01", "text": "前のコメント"}}
-    md = bottom.build([], [hit, old], now, now, 100, 10, {}, {}, comments)
+    md = bottom.build([], [], now, now, 100, 10, {}, {}, comments, [hit, old])
     assert "## 銘柄ごとのファンダとコメント" in md
     assert "### 1234 テスト" in md and "○ 本業は好調（推定）" in md
     assert "コメント（10/01・古い）" in md
@@ -418,17 +418,17 @@ def test_ema_rebound_finds_drop_and_bounce(monkeypatch):
     assert ema_rebound(_weekly_drop_frame(drop=0.15)) is None
 
 
-def test_bottom_build_c_section(monkeypatch):
+def test_bottom_build_a_section(monkeypatch):
     from screener import bottom as bt
 
     monkeypatch.setattr(bt, "HL_MIN", 0)
 
     df = _weekly_drop_frame()
     d = bt.ema_rebound(df)
-    h = bt.Hit("C", "6562", "ジーニー", float(df["Close"].iloc[-1]), -0.05, -0.4, d, 0.01, 1e7)
-    md = bt.build([], [], pd.Timestamp("2026-12-16 19:00"), pd.Timestamp("2026-12-16"), 10, 5, {}, {}, {}, [h])
-    assert '<a id="t-c"></a>' in md and "## C. 週足の移動平均から離れすぎて戻し始めた（1 銘柄）" in md
-    assert "[6562 ジーニー](#b-6562)" in md and "C 週足の移動平均から戻し始め" in md and "[↑ C の表へ](#t-c)" in md
+    h = bt.Hit("A", "6562", "ジーニー", float(df["Close"].iloc[-1]), -0.05, -0.4, d, 0.01, 1e7)
+    md = bt.build([h], [], pd.Timestamp("2026-12-16 19:00"), pd.Timestamp("2026-12-16"), 10, 5, {}, {}, {})
+    assert '<a id="t-a"></a>' in md and "## A. 週足の移動平均から離れすぎて戻し始めた（1 銘柄）" in md
+    assert "[6562 ジーニー](#b-6562)" in md and "A 週足の移動平均から戻し始め" in md and "[↑ A の表へ](#t-a)" in md
 
 
 def test_rising_lows_geniee():

@@ -1,27 +1,27 @@
-"""大底の異常：下げ続けていた銘柄に起きた「いつもと違う動き」を2つの型で探す。
+"""大底の異常：下げ続けていた銘柄に起きた「いつもと違う動き」を3つの型で探す。
 
-下げ続けている（両方の型に共通）
+下げ続けている（3つの型に共通）
   終値が1年の高値から25%以上下にあり、60日線が下向き（20営業日前より低い）。1年の安値の近くである必要はない
 
-A. 売り枯れからの底打ち（模範: 2026/12 のツバキ・ナカシマ 6464）
+A. 週足の移動平均から離れすぎて戻し始めた（模範: 2026/12 のジーニー 6562）
+  - 週足の13週・26週・52週の指数平滑移動平均（EMA。証券会社のアプリの週足と同じ）を使う
+  - 離れすぎ: 直近8週の安値をつけた週の安値が、その週の13週線より30%以上下
+  - 戻し始め: 今の終値が底の安値から10%以上上で、今週（最新の週）の終値が先週より上。底の週は今週ではない
+  - まだ戻る余地: 今の終値が13週線より下（戻りの目安は13週線・26週線）
+
+B. 売り枯れからの底打ち（模範: 2026/12 のツバキ・ナカシマ 6464）
   - 底打ち: 直近60日の安値をつけたのが直近15営業日以内で、今の終値はその安値より上
   - 陽線が出始めた: 直近5日のうち陽線（終値 > 始値）が3日以上で、最新の日も陽線。その前の10日は陽線が半分以下
   - 出来高は枯れつつも維持: 直近5日の平均出来高が
       ・売りのピーク（直近60日でいちばん出来高が多かった5日間。その間に株価が5%以上下げていた）の70%以下（枯れつつある）
       ・1年の1日の出来高の中央値の1.2倍以上（冷めきらず、少ない量でも集められている）
 
-B. 出来高だけ急増（値動きは変わらないのに、出来高が急に増えた）
+C. 出来高だけ急増（値動きは変わらないのに、出来高が急に増えた）
   - 直近3日のどこかで、出来高が直前20日の平均の3倍以上
   - 値動きは変わらない: 直近3日の騰落が ±3%以内で、出来高が増えた日の値幅が直前20日の平均の1.5倍以下、実体が株価の2%以下
   → 大きな売り買いがぶつかっているのに値が動いていない。大口の買い集め（または売り抜け）の可能性
 
-C. 週足の移動平均から離れすぎて戻し始めた（模範: 2026/12 のジーニー 6562）
-  - 週足の13週・26週・52週の指数平滑移動平均（EMA。証券会社のアプリの週足と同じ）を使う
-  - 離れすぎ: 直近8週の安値をつけた週の安値が、その週の13週線より30%以上下
-  - 戻し始め: 今の終値が底の安値から10%以上上で、今週（最新の週）の終値が先週より上。底の週は今週ではない
-  - まだ戻る余地: 今の終値が13週線より下（戻りの目安は13週線・26週線）
-
-安値の切り上げ（A・C に共通）
+安値の切り上げ（A・B に共通）
   - 底のあと、日足の押し安値（前の日より安値が下がり、次の日は割らなかった日の安値）が2回以上、すべて前より高い
   - 今もいちばん新しい押し安値を割っていない（陽線が出ただけ・戻しただけでは入れない）
   - または、押さずに一直線に戻している銘柄は、直近2日続けて安値が前の日より高い（2026/12/19 に足した。日本MDM・ツバキ・ナカシマの形）
@@ -32,7 +32,7 @@ C. 週足の移動平均から離れすぎて戻し始めた（模範: 2026/12 �
 
 絞り込み: 直近60日の平均売買代金が500万円以上（売買がほぼない銘柄は外す）
 
-流れ: Yahoo の spark で全銘柄の終値（1年分）をまとめて取り、下げ続けている銘柄だけ日足（始値・高値・安値・出来高）を取って A・B を確かめる。
+流れ: Yahoo の spark で全銘柄の終値（1年分）をまとめて取り、下げ続けている銘柄だけ日足（始値・高値・安値・出来高）を取って A・B・C を確かめる（型の名前は 2026/12/19 に入れ替えた。それより前の CSV・コメントでは A＝売り枯れ・B＝出来高だけ急増・C＝週足の移動平均）。
 結果は screener/大底の異常.md と data/screener/bottom_YYYYMMDD.csv。判定の基準値はこのファイルの上の方にまとめてある。
 """
 
@@ -45,15 +45,15 @@ from pathlib import Path
 
 import pandas as pd
 
-# ---- C. 週足の移動平均から離れすぎて戻し始めた ----
-C_EMA = (13, 26, 52)  # 週足の指数平滑移動平均（短期・中期・長期）
-C_MIN_WEEKS = 60  # 週足がこれだけないと見ない
-C_LOW_WEEKS = 8  # 底はこの週数以内
-C_GAP = -0.30  # 底の週の安値が、その週の13週線からこの割合以上下（離れすぎ。模範のジーニーは −40%。安値の切り上げを条件にしたので −30% に戻した）
-C_REBOUND = 0.10  # 今の終値が底の安値からこの割合以上上（戻し始め）
-C_HISTORY_DAYS = 1100  # 52週線を落ち着かせるため、日足を約3年分取る
+# ---- A. 週足の移動平均から離れすぎて戻し始めた ----
+A_EMA = (13, 26, 52)  # 週足の指数平滑移動平均（短期・中期・長期）
+A_MIN_WEEKS = 60  # 週足がこれだけないと見ない
+A_LOW_WEEKS = 8  # 底はこの週数以内
+A_GAP = -0.30  # 底の週の安値が、その週の13週線からこの割合以上下（離れすぎ。模範のジーニーは −40%。安値の切り上げを条件にしたので −30% に戻した）
+A_REBOUND = 0.10  # 今の終値が底の安値からこの割合以上上（戻し始め）
+A_HISTORY_DAYS = 1100  # 52週線を落ち着かせるため、日足を約3年分取る
 
-# ---- 安値の切り上げ（A・C の共通の条件。2026/12/16 にユーザーが決めた「陽線だけでなく、実際に安値が切り上がり始めた」）----
+# ---- 安値の切り上げ（A・B の共通の条件。2026/12/16 にユーザーが決めた「陽線だけでなく、実際に安値が切り上がり始めた」）----
 HL_MIN = 2  # 底のあと、押し安値（いったん下げて止まった日の安値）がこの回数以上、続けて切り上がっている
 HL_RUN = 2  # または、押せずに一直線に戻している場合: 直近この日数続けて、安値が前の日より高い（2026/12/19。日本MDM のように毎日安値が上がる形も入れる。同じ日に「2日でもよい」とユーザーが決めた）
 
@@ -63,25 +63,25 @@ FROM_HIGH = 0.25  # 1年の高値からこの割合以上下
 MA_DAYS = 60  # この日数の移動平均（60日線）が
 MA_SLOPE_DAYS = 20  # この営業日数前より下がっている（下向き）
 
-# ---- A. 売り枯れからの底打ち ----
-A_LOW_DAYS = 60  # この期間の安値を「底」とする
-A_LOW_RECENT = 15  # 底をつけたのがこの営業日数以内（最近底を打った）
-A_UP_WINDOW = 5  # 直近この日数のうち
-A_UP_MIN = 3  # 陽線がこの日数以上（最新の日も陽線）
-A_PRIOR_WINDOW = 10  # その前のこの日数は
-A_PRIOR_UP_MAX = 0.5  # 陽線がこの割合以下（陽線が「出始めた」）
-A_PEAK_DAYS = 5  # 売りのピーク: 直近60日で、この日数の平均出来高がいちばん多かった期間
-A_PEAK_DROP = -0.05  # 売りのピークの間に、株価がこの割合以上下げている（出来高が膨らんだのは売り）
-A_FROM_PEAK = 0.70  # 直近5日の平均出来高が、売りのピークのこの倍率以下（枯れつつある）
-A_KEEP_VOL = 1.2  # 直近5日の平均出来高が、1年の1日の出来高の中央値のこの倍率以上（冷めきっていない）
+# ---- B. 売り枯れからの底打ち ----
+B_LOW_DAYS = 60  # この期間の安値を「底」とする
+B_LOW_RECENT = 15  # 底をつけたのがこの営業日数以内（最近底を打った）
+B_UP_WINDOW = 5  # 直近この日数のうち
+B_UP_MIN = 3  # 陽線がこの日数以上（最新の日も陽線）
+B_PRIOR_WINDOW = 10  # その前のこの日数は
+B_PRIOR_UP_MAX = 0.5  # 陽線がこの割合以下（陽線が「出始めた」）
+B_PEAK_DAYS = 5  # 売りのピーク: 直近60日で、この日数の平均出来高がいちばん多かった期間
+B_PEAK_DROP = -0.05  # 売りのピークの間に、株価がこの割合以上下げている（出来高が膨らんだのは売り）
+B_FROM_PEAK = 0.70  # 直近5日の平均出来高が、売りのピークのこの倍率以下（枯れつつある）
+B_KEEP_VOL = 1.2  # 直近5日の平均出来高が、1年の1日の出来高の中央値のこの倍率以上（冷めきっていない）
 
-# ---- B. 出来高だけ急増 ----
-B_RECENT = 3  # 直近の期間
-B_BASE = 20  # 比べる期間
-B_SPIKE = 3.0  # 直近のどこかの日の出来高が、比べる期間の平均のこの倍率以上
-B_MOVE = 0.03  # 直近の騰落がこの割合以内
-B_RANGE = 1.5  # 出来高が増えた日の値幅が、比べる期間の平均値幅のこの倍率以下
-B_BODY = 0.02  # 出来高が増えた日の実体が株価のこの割合以下
+# ---- C. 出来高だけ急増 ----
+C_RECENT = 3  # 直近の期間
+C_BASE = 20  # 比べる期間
+C_SPIKE = 3.0  # 直近のどこかの日の出来高が、比べる期間の平均のこの倍率以上
+C_MOVE = 0.03  # 直近の騰落がこの割合以内
+C_RANGE = 1.5  # 出来高が増えた日の値幅が、比べる期間の平均値幅のこの倍率以下
+C_BODY = 0.02  # 出来高が増えた日の実体が株価のこの割合以下
 
 MIN_TURNOVER = 5_000_000  # 直近60日の平均売買代金（円）
 OUT = Path("screener/大底の異常.md")
@@ -202,62 +202,62 @@ def _frame(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def rally_after_bottom(df: pd.DataFrame) -> dict | None:
-    """A. 売り枯れからの底打ちなら、その中身。"""
+    """B. 売り枯れからの底打ちなら、その中身。"""
     df = _frame(df)
-    if len(df) < A_LOW_DAYS + A_UP_WINDOW + A_PRIOR_WINDOW:
+    if len(df) < B_LOW_DAYS + B_UP_WINDOW + B_PRIOR_WINDOW:
         return None
     # 底打ち
-    window = df.tail(A_LOW_DAYS)
+    window = df.tail(B_LOW_DAYS)
     low_day = window["Low"].idxmin()
     low = float(window["Low"].min())
-    if window.index.get_loc(low_day) < A_LOW_DAYS - A_LOW_RECENT or not df["Close"].iloc[-1] > low:
+    if window.index.get_loc(low_day) < B_LOW_DAYS - B_LOW_RECENT or not df["Close"].iloc[-1] > low:
         return None
     # 陽線が出始めた
     up = (df["Close"] > df["Open"]).to_numpy()
-    recent_up = int(up[-A_UP_WINDOW:].sum())
-    prior_up = float(up[-A_UP_WINDOW - A_PRIOR_WINDOW:-A_UP_WINDOW].mean())
-    if not (up[-1] and recent_up >= A_UP_MIN and prior_up <= A_PRIOR_UP_MAX):
+    recent_up = int(up[-B_UP_WINDOW:].sum())
+    prior_up = float(up[-B_UP_WINDOW - B_PRIOR_WINDOW:-B_UP_WINDOW].mean())
+    if not (up[-1] and recent_up >= B_UP_MIN and prior_up <= B_PRIOR_UP_MAX):
         return None
     # 出来高は枯れつつも維持
-    roll = df["Volume"].tail(A_LOW_DAYS).rolling(A_PEAK_DAYS).mean()
+    roll = df["Volume"].tail(B_LOW_DAYS).rolling(B_PEAK_DAYS).mean()
     peak, peak_end = float(roll.max()), roll.idxmax()
     end_i = df.index.get_loc(peak_end)
-    if end_i >= len(df) - A_UP_WINDOW:  # ピークが直近5日にかかっている（まだ減っていない）
+    if end_i >= len(df) - B_UP_WINDOW:  # ピークが直近5日にかかっている（まだ減っていない）
         return None
-    peak_move = df["Close"].iloc[end_i] / df["Close"].iloc[max(end_i - A_PEAK_DAYS, 0)] - 1
-    if peak_move > A_PEAK_DROP:  # ピークは売りではない
+    peak_move = df["Close"].iloc[end_i] / df["Close"].iloc[max(end_i - B_PEAK_DAYS, 0)] - 1
+    if peak_move > B_PEAK_DROP:  # ピークは売りではない
         return None
-    recent_vol = float(df["Volume"].tail(A_UP_WINDOW).mean())
+    recent_vol = float(df["Volume"].tail(B_UP_WINDOW).mean())
     year_med = float(df["Volume"].tail(YEAR).median())
     from_peak = recent_vol / peak if peak > 0 else float("inf")
     vs_year = recent_vol / year_med if year_med > 0 else 0.0
-    if not (from_peak <= A_FROM_PEAK and vs_year >= A_KEEP_VOL):
+    if not (from_peak <= B_FROM_PEAK and vs_year >= B_KEEP_VOL):
         return None
     lows = rising_lows(df, low_day)
     if lows is None:  # 陽線だけで、安値はまだ切り上がっていない
         return None
-    return dict(lows=lows, up_days=recent_up, gain=float(df["Close"].iloc[-1] / df["Close"].iloc[-A_UP_WINDOW - 1] - 1),
+    return dict(lows=lows, up_days=recent_up, gain=float(df["Close"].iloc[-1] / df["Close"].iloc[-B_UP_WINDOW - 1] - 1),
                 bottom_day=low_day, from_bottom=float(df["Close"].iloc[-1] / low - 1), peak_day=peak_end,
                 peak_move=float(peak_move), from_peak=float(from_peak), vs_year=float(vs_year))
 
 
 def silent_volume(df: pd.DataFrame) -> dict | None:
-    """B. 出来高だけ急増なら、その中身。"""
+    """C. 出来高だけ急増なら、その中身。"""
     df = _frame(df)
-    if len(df) < B_RECENT + B_BASE + 1:
+    if len(df) < C_RECENT + C_BASE + 1:
         return None
-    recent, base = df.iloc[-B_RECENT:], df.iloc[-B_RECENT - B_BASE:-B_RECENT]
+    recent, base = df.iloc[-C_RECENT:], df.iloc[-C_RECENT - C_BASE:-C_RECENT]
     base_vol, base_range = base["Volume"].mean(), base["range"].mean()
     if not base_vol > 0:
         return None
     spike_day = recent["Volume"].idxmax()
     spike = recent.loc[spike_day, "Volume"] / base_vol
-    if spike < B_SPIKE:
+    if spike < C_SPIKE:
         return None
-    move = df["Close"].iloc[-1] / df["Close"].iloc[-B_RECENT - 1] - 1
-    if abs(move) > B_MOVE:
+    move = df["Close"].iloc[-1] / df["Close"].iloc[-C_RECENT - 1] - 1
+    if abs(move) > C_MOVE:
         return None
-    if not (recent.loc[spike_day, "range"] <= B_RANGE * base_range and recent.loc[spike_day, "body"] <= B_BODY):
+    if not (recent.loc[spike_day, "range"] <= C_RANGE * base_range and recent.loc[spike_day, "body"] <= C_BODY):
         return None
     return dict(spike=float(spike), spike_day=spike_day, move=float(move),
                 spike_range=float(recent.loc[spike_day, "range"] / base_range), spike_body=float(recent.loc[spike_day, "body"]))
@@ -307,13 +307,13 @@ def rising_lows(df: pd.DataFrame, bottom_day) -> list[tuple[pd.Timestamp, float]
 
 
 def ema_rebound(df: pd.DataFrame) -> dict | None:
-    """C. 週足の移動平均から離れすぎて戻し始めたなら、その中身。"""
+    """A. 週足の移動平均から離れすぎて戻し始めたなら、その中身。"""
     w = weekly(df)
-    if len(w) < C_MIN_WEEKS:
+    if len(w) < A_MIN_WEEKS:
         return None
     c = w["Close"]
-    s, m, l = (c.ewm(span=n, adjust=False).mean() for n in C_EMA)
-    recent = w.tail(C_LOW_WEEKS)
+    s, m, l = (c.ewm(span=n, adjust=False).mean() for n in A_EMA)
+    recent = w.tail(A_LOW_WEEKS)
     low_week = recent["Low"].idxmin()
     if low_week == w.index[-1]:  # 今週が底（まだ戻していない）
         return None
@@ -321,7 +321,7 @@ def ema_rebound(df: pd.DataFrame) -> dict | None:
     gap = low / float(s.loc[low_week]) - 1
     close = float(c.iloc[-1])
     rebound = close / low - 1
-    if gap > C_GAP or rebound < C_REBOUND or not close > float(c.iloc[-2]) or not close < float(s.iloc[-1]):
+    if gap > A_GAP or rebound < A_REBOUND or not close > float(c.iloc[-2]) or not close < float(s.iloc[-1]):
         return None
     d = df.dropna(subset=["Open", "High", "Low", "Close"])
     wk = d.loc[(d.index > low_week - pd.Timedelta(days=7)) & (d.index <= low_week)]
@@ -350,7 +350,7 @@ def _name_cells(h: Hit, comments: dict) -> str:
     return f"[{h.code} {h.name}](#{_anchor(h.code)}) | [{mark}](#{_anchor(h.code)})"
 
 
-def _a_table(rows: list[Hit], comments: dict | None = None) -> list[str]:
+def _b_table(rows: list[Hit], comments: dict | None = None) -> list[str]:
     comments = comments or {}
     lines = ["| 銘柄 | 見立て | 下がった背景 | " + SIZE_HEAD + " | 終値 | 安値の切り上げ（底→押し安値） | 直近5日の陽線 | 5日の騰落 | 底の日 | 底から | 売りのピーク（その間の騰落） "
              "| 直近5日の出来高（ピーク比） | 直近5日の出来高（1年の中央値比） | 1年の高値から " + TAIL_HEAD,
@@ -380,7 +380,7 @@ def _why(c: dict | None) -> str:
     return (t[:90] + "…" if len(t) > 90 else t).replace("|", "／")
 
 
-def _c_table(rows: list[Hit], comments: dict | None = None) -> list[str]:
+def _a_table(rows: list[Hit], comments: dict | None = None) -> list[str]:
     comments = comments or {}
     lines = ["| 銘柄 | 見立て | 下がった背景 | " + SIZE_HEAD + " | 終値 | 安値の切り上げ（底→押し安値） | 底の週 | 底の安値（13週線から） | 底から | 戻した週 | 13週線まで | 26週線まで | 52週線まで "
              "| 週足MACD | 1年の高値から " + TAIL_HEAD,
@@ -407,14 +407,15 @@ def build(a: list[Hit], b: list[Hit], now: pd.Timestamp, day: pd.Timestamp, scan
         "**銘柄名か「見立て」を押すと、下の[銘柄ごとのファンダとコメント](#each)に飛ぶ**。見立ては決算短信・開示を読んだコメントの評価"
         "（○ 業績は崩れていない・下げすぎ／△ どちらとも／✕ 業績が悪くなっている途中。推定）。「まだ」はコメントをまだ書いていない銘柄。",
         "",
-        "型：[A. 売り枯れからの底打ち](#t-a)・[B. 出来高だけ急増](#t-b)・[C. 週足の移動平均から離れすぎて戻し始めた](#t-c)",
+        "型：[A. 週足の移動平均から離れすぎて戻し始めた](#t-a)・[B. 売り枯れからの底打ち](#t-b)・[C. 出来高だけ急増](#t-c)",
         "",
         '<a id="t-a"></a>',
         "",
-        f"## A. 売り枯れからの底打ち（{len(a)} 銘柄）",
+        f"## A. 週足の移動平均から離れすぎて戻し始めた（{len(a)} 銘柄）",
         "",
-        "急落の売りで膨らんだ出来高が細り、最近底をつけて陽線が出始め、**安値も切り上がり始めた**（陽線だけでなく、押し安値が2回以上続けて前より高い）。出来高は冷めきらず、少ない量でも集められている。"
-        "模範は 2026/12 のツバキ・ナカシマ（6464）。5日の騰落のマイナスが大きい順。",
+        f"週足の{A_EMA[0]}週線（指数平滑移動平均）から{-A_GAP:.0%}以上下に離れて底をつけ、戻し始め、日足の安値も切り上がり始めた。まだ{A_EMA[0]}週線より下で、"
+        f"戻りの目安は{A_EMA[0]}週線・{A_EMA[1]}週線。模範は 2026/12 のジーニー（6562）。{A_EMA[0]}週線までの余地が大きい順。"
+        "市場全体が急落したあとは、同じ形の銘柄がまとめて出る（その分、個別の理由の確認が大事）。",
         "",
     ]
     lines += _a_table(a, comments) if a else ["なし"]
@@ -422,36 +423,35 @@ def build(a: list[Hit], b: list[Hit], now: pd.Timestamp, day: pd.Timestamp, scan
         "",
         '<a id="t-b"></a>',
         "",
-        f"## B. 出来高だけ急増（{len(b)} 銘柄）",
+        f"## B. 売り枯れからの底打ち（{len(b)} 銘柄）",
+        "",
+        "急落の売りで膨らんだ出来高が細り、最近底をつけて陽線が出始め、**安値も切り上がり始めた**（陽線だけでなく、押し安値が2回以上続けて前より高い）。出来高は冷めきらず、少ない量でも集められている。"
+        "模範は 2026/12 のツバキ・ナカシマ（6464）。5日の騰落のマイナスが大きい順。",
+        "",
+    ]
+    lines += _b_table(b, comments) if b else ["なし"]
+    lines += [
+        "",
+        '<a id="t-c"></a>',
+        "",
+        f"## C. 出来高だけ急増（{len(c)} 銘柄）",
         "",
         "値動きは変わらないのに、出来高だけが急に増えた。大きな売り買いがぶつかって値が動いていない。大口の買い集め（または売り抜け）の可能性。"
         "出来高の増え方が大きい順。",
         "",
     ]
-    if b:
+    if c:
         lines += ["| 銘柄 | 見立て | 下がった背景 | " + SIZE_HEAD + " | 終値 | 出来高が増えた日 | 出来高（直前20日比） | 直近3日の騰落 | その日の値幅（ふだん比） | その日の実体 "
                   "| 60日線の傾き（20日で） | 1年の高値から " + TAIL_HEAD,
                   "|---|:-:|---|" + SIZE_ALIGN + "--:|---|--:|--:|--:|--:|--:|--:|" + TAIL_ALIGN]
         cm = comments or {}
-        for h in b:
+        for h in c:
             d = h.detail
             lines.append(f"| {_name_cells(h, cm)} | {_why(cm.get(h.code))} | {_size_cells(h)} | {h.close:,.0f} | {d['spike_day']:%m/%d} | {d['spike']:.1f}倍 | {d['move']:+.1%} "
                          f"| {d['spike_range']:.1f}倍 | {d['spike_body']:.1%} | {h.ma_slope:+.1%} | {h.from_high:+.0%} "
                          f"| {_tail_cells(h)} |")
     else:
         lines.append("なし")
-    lines += [
-        "",
-        '<a id="t-c"></a>',
-        "",
-        f"## C. 週足の移動平均から離れすぎて戻し始めた（{len(c)} 銘柄）",
-        "",
-        f"週足の{C_EMA[0]}週線（指数平滑移動平均）から{-C_GAP:.0%}以上下に離れて底をつけ、戻し始め、日足の安値も切り上がり始めた。まだ{C_EMA[0]}週線より下で、"
-        f"戻りの目安は{C_EMA[0]}週線・{C_EMA[1]}週線。模範は 2026/12 のジーニー（6562）。{C_EMA[0]}週線までの余地が大きい順。"
-        "市場全体が急落したあとは、同じ形の銘柄がまとめて出る（その分、個別の理由の確認が大事）。",
-        "",
-    ]
-    lines += _c_table(c, comments) if c else ["なし"]
     lines += _each(a + b + c, day, funda or {}, news or {}, comments or {})
     lines += [
         "",
@@ -459,24 +459,24 @@ def build(a: list[Hit], b: list[Hit], now: pd.Timestamp, day: pd.Timestamp, scan
         "",
         f"- **下げ続けている**: 終値が1年の高値から{FROM_HIGH:.0%}以上下で、{MA_DAYS}日線が{MA_SLOPE_DAYS}営業日前より低い（下向き）。"
         "1年の安値の近くである必要はない",
-        f"- **A. 売り枯れからの底打ち**: 直近{A_LOW_DAYS}日の安値をつけたのが直近{A_LOW_RECENT}営業日以内で、今の終値はその安値より上（底打ち）。"
-        f"直近{A_UP_WINDOW}日のうち陽線が{A_UP_MIN}日以上で最新の日も陽線、その前の{A_PRIOR_WINDOW}日は陽線が{A_PRIOR_UP_MAX:.0%}以下（陽線が出始めた）。"
-        f"直近{A_UP_WINDOW}日の平均出来高が、売りのピーク（直近{A_LOW_DAYS}日でいちばん出来高が多かった{A_PEAK_DAYS}日間で、その間に株価が"
-        f"{-A_PEAK_DROP:.0%}以上下げていた）の{A_FROM_PEAK:.0%}以下（枯れつつある）で、1年の1日の出来高の中央値の{A_KEEP_VOL:g}倍以上"
+        f"- **A. 週足の移動平均から離れすぎて戻し始めた**: 週足（金曜締め）の{A_EMA[0]}・{A_EMA[1]}・{A_EMA[2]}週の指数平滑移動平均を使う。"
+        f"直近{A_LOW_WEEKS}週の安値をつけた週の安値が、その週の{A_EMA[0]}週線より{-A_GAP:.0%}以上下（離れすぎ）。今の終値が底の安値から"
+        f"{A_REBOUND:.0%}以上上で、今週の終値が先週より上（戻し始め）。今の終値はまだ{A_EMA[0]}週線より下（戻る余地）。底の週は今週ではない",
+        f"- **B. 売り枯れからの底打ち**: 直近{B_LOW_DAYS}日の安値をつけたのが直近{B_LOW_RECENT}営業日以内で、今の終値はその安値より上（底打ち）。"
+        f"直近{B_UP_WINDOW}日のうち陽線が{B_UP_MIN}日以上で最新の日も陽線、その前の{B_PRIOR_WINDOW}日は陽線が{B_PRIOR_UP_MAX:.0%}以下（陽線が出始めた）。"
+        f"直近{B_UP_WINDOW}日の平均出来高が、売りのピーク（直近{B_LOW_DAYS}日でいちばん出来高が多かった{B_PEAK_DAYS}日間で、その間に株価が"
+        f"{-B_PEAK_DROP:.0%}以上下げていた）の{B_FROM_PEAK:.0%}以下（枯れつつある）で、1年の1日の出来高の中央値の{B_KEEP_VOL:g}倍以上"
         "（冷めきっていない）",
-        f"- **B. 出来高だけ急増**: 直近{B_RECENT}日のどこかで、出来高が直前{B_BASE}日の平均の{B_SPIKE:g}倍以上。"
-        f"直近{B_RECENT}日の騰落は ±{B_MOVE:.0%}以内で、その日の値幅はふだんの{B_RANGE:g}倍以下・実体は{B_BODY:.0%}以下（値は動いていない）",
-        f"- **C. 週足の移動平均から離れすぎて戻し始めた**: 週足（金曜締め）の{C_EMA[0]}・{C_EMA[1]}・{C_EMA[2]}週の指数平滑移動平均を使う。"
-        f"直近{C_LOW_WEEKS}週の安値をつけた週の安値が、その週の{C_EMA[0]}週線より{-C_GAP:.0%}以上下（離れすぎ）。今の終値が底の安値から"
-        f"{C_REBOUND:.0%}以上上で、今週の終値が先週より上（戻し始め）。今の終値はまだ{C_EMA[0]}週線より下（戻る余地）。底の週は今週ではない",
-        f"- **安値の切り上げ（A・C）**: 底のあと、日足の押し安値（前の日より安値が下がり、次の日は割らなかった日の安値）が{HL_MIN}回以上、"
+        f"- **C. 出来高だけ急増**: 直近{C_RECENT}日のどこかで、出来高が直前{C_BASE}日の平均の{C_SPIKE:g}倍以上。"
+        f"直近{C_RECENT}日の騰落は ±{C_MOVE:.0%}以内で、その日の値幅はふだんの{C_RANGE:g}倍以下・実体は{C_BODY:.0%}以下（値は動いていない）",
+        f"- **安値の切り上げ（A・B）**: 底のあと、日足の押し安値（前の日より安値が下がり、次の日は割らなかった日の安値）が{HL_MIN}回以上、"
         f"底 → 押し安値1 → 押し安値2 … とすべて前より高く、今もいちばん新しい押し安値を割っていない。または、押さずに戻している銘柄は、直近{HL_RUN}日続けて"
         "安値が前の日より高い（毎日切り上がっている）。陽線が出ただけ・終値で戻しただけでは入れない",
         f"- 直近60日の平均売買代金が{MIN_TURNOVER / 1e4:,.0f}万円未満の銘柄は外す",
         "",
         "## 見方",
         "",
-        "- どちらも「何かが起きている」サインで、上がるとは限らない。B は売り抜けのこともある",
+        "- どちらも「何かが起きている」サインで、上がるとは限らない。C は売り抜けのこともある",
         "- 時価総額が小さく浮動株が少ないほど、少しの買いでも大きく動く（軽い）。出来高が浮動株の何%かは、浮いている株がどれだけ回っているかの目安"
         "（浮動株は Yahoo Finance の値で、大株主の売り買いで変わる。決算短信・大株主の開示で確かめる）",
         "- 理由は TDnet の開示・大株主の変化・信用残の動き（信用残ウォッチ）で確かめる",
@@ -537,7 +537,7 @@ def _each(hits: list[Hit], day: pd.Timestamp, funda: dict, news: dict, comments:
     lines = ["", '<a id="each"></a>', "", "## 銘柄ごとのファンダとコメント", "",
              "**ファンダ（自動）**は Yahoo Finance の四半期決算から毎日計算（小型株は誤りや遅れがあり得る）。**開示（自動）**は直近30日の TDnet の表題から。"
              "**コメント**は決算短信・開示を読んで書いたファンダ分析と見立て（推定）。新しく出た銘柄のコメントは、次にコメントを書くときに足す。", ""]
-    label = {"A": "A 底打ち", "B": "B 出来高だけ急増", "C": "C 週足の移動平均から戻し始め"}
+    label = {"A": "A 週足の移動平均から戻し始め", "B": "B 底打ち", "C": "C 出来高だけ急増"}
     kinds: dict[str, list[str]] = {}
     for h in hits:
         kinds.setdefault(h.code, []).append(h.kind)
@@ -600,45 +600,45 @@ def main() -> int:
     closes = {k: c[c.index <= day] for k, c in closes.items()}  # 全銘柄を同じ日までにそろえる
     bottoms = {k: r for k, c in closes.items() if len(c) and c.index[-1] >= day and (r := is_bottom(c))}
     log(f"大底の異常: 下げ続けている {len(bottoms):,} 銘柄の日足を確かめる")
-    bars = {k: df[df.index <= day] for k, df in fresh_bars(list(bottoms), day, days=C_HISTORY_DAYS).items()}
-    a, b, cc = [], [], []
+    bars = {k: df[df.index <= day] for k, df in fresh_bars(list(bottoms), day, days=A_HISTORY_DAYS).items()}
+    a, b, c = [], [], []  # A 週足の移動平均・B 売り枯れ・C 出来高だけ急増
     for code, df in bars.items():
         turnover = float((df["Close"] * df["Volume"]).tail(60).mean())
         if turnover < MIN_TURNOVER:
             continue
-        for kind, fn, out in (("A", rally_after_bottom, a), ("B", silent_volume, b), ("C", ema_rebound, cc)):
+        for kind, fn, out in (("A", ema_rebound, a), ("B", rally_after_bottom, b), ("C", silent_volume, c)):
             d = fn(df)
             if d:
                 out.append(Hit(kind, code, df.attrs.get("name", code), float(df["Close"].iloc[-1]), *bottoms[code], d,
                                float(uni.loc[code, "buy_ratio"]), turnover, **volumes(df)))
-    jp = names.get([h.code for h in a + b + cc], log=log)
-    for h in a + b + cc:
+    jp = names.get([h.code for h in a + b + c], log=log)
+    for h in a + b + c:
         h.name = jp.get(h.code, h.name)
     from .core import NOT_STOCK
 
-    a, b, cc = ([h for h in rows if not any(w in h.name for w in NOT_STOCK)] for rows in (a, b, cc))  # REIT など
-    a.sort(key=lambda h: h.detail["gain"])  # 5日の騰落のマイナスが大きい順
-    b.sort(key=lambda h: -h.detail["spike"])
-    cc.sort(key=lambda h: -h.detail["to_s"])  # 13週線までの余地が大きい順
+    a, b, c = ([h for h in rows if not any(w in h.name for w in NOT_STOCK)] for rows in (a, b, c))  # REIT など
+    a.sort(key=lambda h: -h.detail["to_s"])  # 13週線までの余地が大きい順
+    b.sort(key=lambda h: h.detail["gain"])  # 5日の騰落のマイナスが大きい順
+    c.sort(key=lambda h: -h.detail["spike"])
     funda, news = {}, {}
     try:
         from . import fundamentals as fm
         fm.MAX_FETCH_PER_RUN = max(fm.MAX_FETCH_PER_RUN, FUNDA_FETCH)
-        qs = fm.get_all([h.code for h in a + b + cc], log=log)
-        funda = {h.code: fm.evaluate(qs[h.code], h.close) for h in a + b + cc if qs.get(h.code) is not None}
+        qs = fm.get_all([h.code for h in a + b + c], log=log)
+        funda = {h.code: fm.evaluate(qs[h.code], h.close) for h in a + b + c if qs.get(h.code) is not None}
     except Exception as e:  # ファンダが取れなくても一覧は出す
         log(f"大底の異常: ファンダの取得に失敗: {e}")
     try:
         from . import tdnet
         disclosures = tdnet.load(now, log=log)
-        news = {h.code: tdnet.classify(disclosures, h.code) for h in a + b + cc}
+        news = {h.code: tdnet.classify(disclosures, h.code) for h in a + b + c}
     except Exception as e:
         log(f"大底の異常: 開示の取得に失敗: {e}")
     try:
-        fill_size(a + b + cc, share_info(sorted({h.code for h in a + b + cc}), now, log=log), funda)
+        fill_size(a + b + c, share_info(sorted({h.code for h in a + b + c}), now, log=log), funda)
     except Exception as e:
         log(f"大底の異常: 株数・浮動株の取得に失敗: {e}")
-    OUT.write_text(build(a, b, now, day, len(closes), len(bottoms), funda, news, load_comments(), cc), encoding="utf-8")
+    OUT.write_text(build(a, b, now, day, len(closes), len(bottoms), funda, news, load_comments(), c), encoding="utf-8")
     hist = Path("data/screener")
     hist.mkdir(parents=True, exist_ok=True)
     pd.DataFrame([{"kind": h.kind, "code": h.code, "name": h.name, "close": h.close, "ma_slope": round(h.ma_slope, 4),
@@ -649,8 +649,8 @@ def main() -> int:
                    **{k: (v.date() if isinstance(v, pd.Timestamp) else v if isinstance(v, (str, bool)) else _lows_text(v)
                          if isinstance(v, list) else round(v, 4))
                       for k, v in h.detail.items()}}
-                  for h in a + b + cc]).to_csv(hist / f"bottom_{day:%Y%m%d}.csv", index=False)
-    log(f"大底の異常: A 売り枯れからの底打ち {len(a)} 銘柄・B 出来高だけ急増 {len(b)} 銘柄・C 週足の移動平均から戻し始め {len(cc)} 銘柄 → {OUT}")
+                  for h in a + b + c]).to_csv(hist / f"bottom_{day:%Y%m%d}.csv", index=False)
+    log(f"大底の異常: A 週足の移動平均から戻し始め {len(a)} 銘柄・B 売り枯れからの底打ち {len(b)} 銘柄・C 出来高だけ急増 {len(c)} 銘柄 → {OUT}")
     return 0
 
 
