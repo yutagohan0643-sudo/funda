@@ -24,6 +24,7 @@ C. 週足の移動平均から離れすぎて戻し始めた（模範: 2026/12 �
 安値の切り上げ（A・C に共通）
   - 底のあと、日足の押し安値（前の日より安値が下がり、次の日は割らなかった日の安値）が2回以上、すべて前より高い
   - 今もいちばん新しい押し安値を割っていない（陽線が出ただけ・戻しただけでは入れない）
+  - または、押さずに一直線に戻している銘柄は、直近2日続けて安値が前の日より高い（2026/12/19 に足した。日本MDM・ツバキ・ナカシマの形）
 
 絞り込み: 直近60日の平均売買代金が500万円以上（売買がほぼない銘柄は外す）
 
@@ -50,6 +51,7 @@ C_HISTORY_DAYS = 1100  # 52週線を落ち着かせるため、日足を約3年�
 
 # ---- 安値の切り上げ（A・C の共通の条件。2026/12/16 にユーザーが決めた「陽線だけでなく、実際に安値が切り上がり始めた」）----
 HL_MIN = 2  # 底のあと、押し安値（いったん下げて止まった日の安値）がこの回数以上、続けて切り上がっている
+HL_RUN = 2  # または、押せずに一直線に戻している場合: 直近この日数続けて、安値が前の日より高い（2026/12/19。日本MDM のように毎日安値が上がる形も入れる。同じ日に「2日でもよい」とユーザーが決めた）
 
 # ---- 下げ続けている ----
 YEAR = 250  # 1年（営業日）
@@ -187,10 +189,12 @@ def weekly(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def rising_lows(df: pd.DataFrame, bottom_day) -> list[tuple[pd.Timestamp, float]] | None:
-    """底のあと、日足の押し安値が HL_MIN 回以上続けて切り上がり、今もいちばん新しい押し安値を割っていなければ、その押し安値の一覧。
+    """底のあと安値が切り上がっていれば、その安値の並び（表に出す）。切り上がっていなければ None。
 
-    押し安値: 前の日より安値が下がり、次の日は安値を割らなかった日（いったん下げて止まった日）の安値。
-    底 → 押し安値1 → 押し安値2 … がすべて前より高いこと（1つでも前を割ったら、切り上がっていない）。
+    次のどちらか（どちらも、底 → 押し安値 … がすべて前より高く、今もいちばん新しい押し安値を割っていないこと）:
+      1. 押し安値が HL_MIN 回以上続けて切り上がっている。押し安値は、前の日より安値が下がり、次の日は安値を
+         割らなかった日（いったん下げて止まった日）の安値
+      2. 押さずに一直線に戻している: 直近 HL_RUN 日続けて、安値が前の日より高い（毎日、安値が切り上がっている）
     """
     low = df["Low"]
     start = df.index.get_loc(bottom_day)
@@ -200,14 +204,24 @@ def rising_lows(df: pd.DataFrame, bottom_day) -> list[tuple[pd.Timestamp, float]
         if low.iloc[i] < low.iloc[i - 1] and low.iloc[i] <= low.iloc[i + 1]:
             pivots.append((df.index[i], float(low.iloc[i])))
     seq = [bottom] + [v for _, v in pivots]
-    if len(pivots) < HL_MIN or any(b <= a for a, b in zip(seq, seq[1:])):
+    if any(b <= a for a, b in zip(seq, seq[1:])):  # 押し安値が前を割った
         return None
-    if not pivots:
+    if pivots and float(low.loc[pivots[-1][0]:].iloc[1:].min()) <= pivots[-1][1]:  # いちばん新しい押し安値を割った
+        return None
+    if len(pivots) >= HL_MIN:
         return pivots
-    last_day, last = pivots[-1]
-    if float(low.loc[last_day:].iloc[1:].min()) <= last:  # いちばん新しい押し安値を割った
-        return None
-    return pivots
+    # 一直線に戻している（毎日、安値が前の日より高い）
+    after = low.iloc[start:]
+    run = 0
+    for a, b in zip(after.iloc[::-1].iloc[1:], after.iloc[::-1]):
+        if b > a:
+            run += 1
+        else:
+            break
+    if run >= HL_RUN and len(pivots) < HL_MIN:
+        days = after.iloc[-run:]
+        return pivots + [(d, float(v)) for d, v in days.items()]
+    return pivots if HL_MIN == 0 else None
 
 
 def ema_rebound(df: pd.DataFrame) -> dict | None:
@@ -374,7 +388,8 @@ def build(a: list[Hit], b: list[Hit], now: pd.Timestamp, day: pd.Timestamp, scan
         f"直近{C_LOW_WEEKS}週の安値をつけた週の安値が、その週の{C_EMA[0]}週線より{-C_GAP:.0%}以上下（離れすぎ）。今の終値が底の安値から"
         f"{C_REBOUND:.0%}以上上で、今週の終値が先週より上（戻し始め）。今の終値はまだ{C_EMA[0]}週線より下（戻る余地）。底の週は今週ではない",
         f"- **安値の切り上げ（A・C）**: 底のあと、日足の押し安値（前の日より安値が下がり、次の日は割らなかった日の安値）が{HL_MIN}回以上、"
-        "底 → 押し安値1 → 押し安値2 … とすべて前より高く、今もいちばん新しい押し安値を割っていない。陽線が出ただけ・戻しただけでは入れない",
+        f"底 → 押し安値1 → 押し安値2 … とすべて前より高く、今もいちばん新しい押し安値を割っていない。または、押さずに戻している銘柄は、直近{HL_RUN}日続けて"
+        "安値が前の日より高い（毎日切り上がっている）。陽線が出ただけ・終値で戻しただけでは入れない",
         f"- 直近60日の平均売買代金が{MIN_TURNOVER / 1e4:,.0f}万円未満の銘柄は外す",
         "",
         "## 見方",

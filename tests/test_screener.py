@@ -337,10 +337,9 @@ def test_bottom_tsubaki_nakashima_is_model_sell_exhaustion(monkeypatch):
 
     df = _tsubaki()
     assert bottom.is_bottom(df["Close"]) is not None  # 下げ続けている
-    # 12/10 の時点では陽線が出ただけで、底（12/8 の 136円）のあと押し安値はまだない → 安値の切り上げの条件で外れる
-    assert bottom.rally_after_bottom(df) is None
-    monkeypatch.setattr(bottom, "HL_MIN", 0)  # ここからは、安値の切り上げ以外の条件を確かめる
+    # 底（12/8 の 136円）のあと 142→148 と2日続けて安値が切り上がった
     r = bottom.rally_after_bottom(df)
+    assert r is not None and [v for _, v in r["lows"]] == [142.0, 148.0]
     assert r is not None and r["up_days"] == 3
     assert r["from_peak"] <= 0.7 and r["vs_year"] >= 1.2  # 枯れつつも、冷めきっていない
     assert r["peak_move"] <= -0.05  # 出来高のピークは急落の売り
@@ -451,6 +450,22 @@ def test_rising_lows_geniee():
     fell = df.copy()
     fell.loc["2026-12-15", "Low"] = 560.0
     assert bottom.rising_lows(fell, pd.Timestamp("2026-11-26")) is None
-    # 底のあと陽線が続いているだけ（押し安値がない）は外れる
-    up = pd.DataFrame({"Low": [500.0, 477.0, 490.0, 510.0, 530.0]}, index=days[:5])
+    # 底のあと押し安値がなく、安値の切り上げが1日だけ（まだ足りない）は外れる。2日続けば入る
+    up = pd.DataFrame({"Low": [500.0, 477.0, 490.0]}, index=days[:3])
     assert bottom.rising_lows(up, days[1]) is None
+    up2 = pd.DataFrame({"Low": [500.0, 477.0, 490.0, 510.0]}, index=days[:4])
+    assert [v for _, v in bottom.rising_lows(up2, days[1])] == [490.0, 510.0]
+
+
+def test_rising_lows_straight_run_mdm():
+    """日本MDM（7600）の 2026/12 の日足の安値。底 217円（12/11）のあと押さずに 219→223→229→242→250 と毎日切り上がった。"""
+    from screener import bottom
+
+    days = pd.to_datetime(["2026-12-09", "2026-12-10", "2026-12-11", "2026-12-14", "2026-12-15", "2026-12-16", "2026-12-17",
+                           "2026-12-18"])
+    df = pd.DataFrame({"Low": [226.0, 226.0, 217.0, 219.0, 223.0, 229.0, 242.0, 250.0]}, index=days)
+    r = bottom.rising_lows(df, pd.Timestamp("2026-12-11"))
+    assert r is not None and [v for _, v in r] == [219.0, 223.0, 229.0, 242.0, 250.0]
+    # 今日の安値が前の日を割ったら（一直線が途切れ、押し安値もまだ1つ）外れる
+    df.loc["2026-12-18", "Low"] = 240.0
+    assert bottom.rising_lows(df, pd.Timestamp("2026-12-11")) is None
