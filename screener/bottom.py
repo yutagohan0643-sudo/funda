@@ -537,6 +537,15 @@ def _size_line(h: "Hit") -> str:
     return "・".join(parts)
 
 
+def previous_day(path: Path | None = None) -> pd.Timestamp | None:
+    """今の表が何日の終値までで作られているか（表の2行目の「YYYY-MM-DD の終値まで」）。"""
+    path = path or OUT
+    if not path.exists():
+        return None
+    m = re.search(r"(\d{4}-\d{2}-\d{2}) の終値まで", path.read_text(encoding="utf-8")[:500])
+    return pd.Timestamp(m.group(1)) if m else None
+
+
 def _each(hits: list[Hit], day: pd.Timestamp, funda: dict, news: dict, comments: dict) -> list[str]:
     if not hits:
         return []
@@ -603,6 +612,12 @@ def main() -> int:
     cutoff = settled_day(now)
     closes = {k: c[c.index <= cutoff] for k, c in closes.items()}
     day = latest_day(closes)
+    prev = previous_day()
+    if prev is not None and day < prev:
+        # Yahoo は夜中に、ほとんどの銘柄を前の営業日までしか返さないことがある（2026/12/22 0時台に 12/21 → 12/18 に戻った）。
+        # 表を古い日に戻さないよう、何も書かずに終える
+        log(f"大底の異常: Yahoo の終値が {day:%Y-%m-%d} までしかなく、今の表（{prev:%Y-%m-%d} まで）より古いので作り直さない")
+        return 0
     closes = {k: c[c.index <= day] for k, c in closes.items()}  # 全銘柄を同じ日までにそろえる
     bottoms = {k: r for k, c in closes.items() if len(c) and c.index[-1] >= day and (r := is_bottom(c))}
     log(f"大底の異常: 下げ続けている {len(bottoms):,} 銘柄の日足を確かめる")

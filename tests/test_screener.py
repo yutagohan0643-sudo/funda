@@ -492,3 +492,11 @@ def test_bottom_build_sorts_by_market_cap():
     unknown = bt.Hit("C", "3333", "不明", 100.0, 0, -0.4, d, 0.01, 1e7)
     md = bt.build([], [], now, now, 10, 5, {}, {}, {}, [unknown, big, small])
     assert md.index("[2222 小さい]") < md.index("[1111 大きい]") < md.index("[3333 不明]")
+
+
+def test_bottom_previous_day(tmp_path):
+    from screener import bottom as bt
+    p = tmp_path / "t.md"
+    assert bt.previous_day(p) is None
+    p.write_text("# 大底の異常\n\n更新: 2026-12-21 23:38（日本時間）　2026-12-21 の終値まで。対象 3,754 銘柄\n", encoding="utf-8")
+    assert bt.previous_day(p) == pd.Timestamp("2026-12-21")
