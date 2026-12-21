@@ -2,7 +2,8 @@ name: 大底の異常（平日の毎日）
 
 on:
   schedule:
-    # 平日 19:00（日本時間）。その日の大引けの値動きと開示で探す（GitHub の混み具合で数分〜数十分遅れることがある）
+    # 本番は平日 17:23（日本時間）に Claude Code の定期実行がこの workflow を手で動かす（18:00 までに更新。2026/12/21 にユーザーが「毎日18時に更新」と決めた）。
+    # GitHub の schedule は1〜6時間遅れるので、ここは 19:00 の予備。その日の更新がもう済んでいれば何もしない
     - cron: "0 10 * * 1-5"
   workflow_dispatch: # GitHub の画面から手動でも実行できる
 
@@ -19,14 +20,25 @@ jobs:
     timeout-minutes: 300
     steps:
       - uses: actions/checkout@v4
+      - name: その日の更新が済んでいるか（schedule の予備のときだけ見る）
+        id: check
+        run: |
+          today=$(TZ=Asia/Tokyo date +%F)
+          if [ "${{ github.event_name }}" = "schedule" ] && grep -q "^更新: $today" "screener/大底の異常.md"; then
+            echo "今日（$today）の更新は済んでいる"; echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-python@v5
+        if: steps.check.outputs.skip != 'true'
         with:
           python-version: "3.12"
           cache: pip
       - run: pip install -r requirements.txt
+        if: steps.check.outputs.skip != 'true'
       - name: 大底の異常（底打ちして陽線連発・出来高だけ急増）
+        if: steps.check.outputs.skip != 'true'
         run: python -m screener.bottom
       - name: 変更をコミット
+        if: steps.check.outputs.skip != 'true'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
