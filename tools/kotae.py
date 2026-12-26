@@ -225,6 +225,56 @@ def stats() -> None:
         print(f"総合点と反応の順位相関: {_rank_corr(s['sogo'].astype(float), s['rel']):+.2f}（{len(s)} 社）")
 
 
+def prune(yoshu: Path, today: str | None = None, keep_days: int = 7) -> None:
+    """決算が済んだ会社を予習ファイルから消す（2026/12/26 にユーザーが決めた）。
+
+    消すのは、答え合わせ.csv に記録ずみの会社と、決算の日から keep_days 日以上たっても反応が取れない会社
+    （上場廃止・TOB など）。会社の欄・表の行・結論のリンク、会社が残っていない日付の節と目次のリンクを消す。
+    会社が1社も残らなければファイルごと消す。
+    """
+    old = load()
+    have = set(zip(old["code"], old["date"]))
+    year = int(re.search(r"(\d{4})-", yoshu.name).group(1))
+    today = today or pd.Timestamp.now(tz="Asia/Tokyo").strftime("%Y-%m-%d")
+    limit = (pd.Timestamp(today) - pd.Timedelta(days=keep_days)).strftime("%Y-%m-%d")
+    rows = parse_yoshu(yoshu, year)
+    gone = {r["code"] for r in rows if (r["code"], r["date"]) in have or r["date"] < limit}
+    left = [r for r in rows if r["code"] not in gone]
+    if not gone:
+        print("消す会社はない")
+        return
+    if not left:
+        yoshu.unlink()
+        print(f"{len(gone)} 社を消し、残りがないのでファイルごと消した: {yoshu.name}")
+        return
+    s = yoshu.read_text(encoding="utf-8")
+    for c in gone:
+        a = s.find(f'<a id="c{c}"></a>')
+        if a >= 0:
+            b = s.find("<a id=", a + 10)
+            s = s[:a] + (s[b:] if b >= 0 else "")
+        s = "\n".join(l for l in s.split("\n") if not (l.startswith("|") and f"(#c{c})" in l))
+        # 結論などの「・」で区切った並びのリンク
+        s = re.sub(rf"・?\[[^\]\n]+\]\(#c{c}\)[^・\n]*", "", s)
+    s = re.sub(r"(：)・", r"\1", s)
+    # 会社が残っていない日付の節を消す
+    drop = []
+    for m in re.finditer(r'<a id="(t-d\d{4})"></a>\n', s):
+        a = m.start()
+        b = s.find('<a id="t-', m.end())
+        b = b if b >= 0 else len(s)
+        if '<a id="c' not in s[a:b] and "点はまだ" not in s[a:b]:
+            drop.append((a, b, m.group(1)))
+    for a, b, _ in drop[::-1]:
+        s = s[:a] + s[b:]
+    for _, _, sid in drop:
+        s = re.sub(rf"・?\[[^\]\n]+\]\(#{sid}\)", "", s)
+    s = re.sub(r"(日にち順：)・", r"\1", s)
+    s = re.sub(r"\n{3,}", "\n\n", s)
+    yoshu.write_text(s, encoding="utf-8")
+    print(f"{len(gone)} 社を消した（残り {len(left)} 社）: {yoshu.name}")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -232,9 +282,14 @@ def main() -> None:
     a.add_argument("--from", dest="src", required=True)
     a.add_argument("--to", required=True)
     sub.add_parser("stats")
+    pr = sub.add_parser("prune", help="決算が済んで答え合わせに足した会社を予習ファイルから消す")
+    pr.add_argument("--from", dest="src", required=True)
+    pr.add_argument("--today")
     args = ap.parse_args()
     if args.cmd == "add":
         add(ROOT / args.src if not Path(args.src).is_absolute() else Path(args.src), args.to)
+    elif args.cmd == "prune":
+        prune(ROOT / args.src if not Path(args.src).is_absolute() else Path(args.src), args.today)
     else:
         stats()
 
