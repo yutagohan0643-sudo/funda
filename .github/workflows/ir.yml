@@ -1,0 +1,46 @@
+name: IR 材料ランキングの更新
+
+on:
+  schedule:
+    # 平日 9:03〜18:43 に20分おき（日本時間。:03・:23・:43）。GitHub の定期実行は1〜2時間遅れたり飛ばされたりするので、
+    # 回数を増やして「どれかがその時刻の近くで動く」ようにする。毎時ちょうどは一番混むので3分ずらしている。
+    # 1回1分ほど。2026/12/26 に work リポジトリから移した（funda は公開リポジトリなので Actions の時間の上限はない）。
+    - cron: "3,23,43 0-9 * * 1-5"
+  workflow_dispatch: # GitHub の画面から手動でも実行できる（日付を指定可）
+    inputs:
+      date:
+        description: "日付（YYYYMMDD。空なら今日）"
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ir-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: その日の適時開示を全部読んでランキングを作る
+        run: python -m ir_ranking ${{ github.event.inputs.date && format('--date {0}', github.event.inputs.date) || '' }}
+      - name: 変更をコミット
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add ir
+          if git diff --cached --quiet; then
+            echo "変更なし"
+          else
+            git commit -m "IR 材料ランキングを更新 $(TZ=Asia/Tokyo date '+%Y-%m-%d %H:%M')"
+            git pull --rebase
+            git push
+          fi
