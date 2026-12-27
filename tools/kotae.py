@@ -47,6 +47,8 @@ def parse_yoshu(path: Path, year: int) -> list[dict]:
         if not m:
             continue
         mo, da = (int(x) for x in m["md"].split("/"))
+        fm = re.search(r"\d{4}-(\d{2})-", path.name)
+        y = year + 1 if fm and mo < int(fm.group(1)) - 6 else year  # 12月の予習に載る 1月の決算は翌年
         rest = m["rest"]
         eikyo = re.search(r"株価への影響 ([+\-−]?\d+)（([^・）]+(?:（[^）]*）)?)", rest)
         tenbo = re.search(r"展望 ([+\-−]?\d+)", rest)
@@ -54,7 +56,7 @@ def parse_yoshu(path: Path, year: int) -> list[dict]:
         sogo = re.match(r"\s*([+\-−]?\d+)", m["sogo"])
         kata = eikyo.group(2) if eikyo else ("読めない" if "読めない" in rest else "")
         rows.append({
-            "code": m["code"], "name": m["name"].replace("　", " "), "date": f"{year}-{mo:02d}-{da:02d}",
+            "code": m["code"], "name": m["name"].replace("　", " "), "date": f"{y}-{mo:02d}-{da:02d}",
             "kind": m["kind"].strip(), "yoshu": path.name,
             "kakudo": re.sub(r"\*|（.*", "", m["kakudo"]).strip(),
             "sogo": _num(sogo.group(1)) if sogo else None,
