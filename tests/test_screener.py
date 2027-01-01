@@ -500,3 +500,26 @@ def test_bottom_previous_day(tmp_path):
     assert bt.previous_day(p) is None
     p.write_text("# 大底の異常\n\n更新: 2026-12-21 23:38（日本時間）　2026-12-21 の終値まで。対象 3,754 銘柄\n", encoding="utf-8")
     assert bt.previous_day(p) == pd.Timestamp("2026-12-21")
+
+
+def test_risk_going_concern():
+    from screener.risk import going_concern
+
+    toc = "（４）継続企業の前提に関する重要事象等 …………………… 3\n（継続企業の前提に関する注記） ……………… 9\n"
+    none = toc + "（継続企業の前提に関する注記）\n該当事項はありません。\n"
+    assert going_concern(none) == []
+    gc = toc + "（４）継続企業の前提に関する重要事象等\n当社グループは、前連結会計年度において20期連続の営業損失を計上し…\n（継続企業の前提に関する注記）\n該当事項はありません。\n"
+    assert going_concern(gc) == ["継続企業の前提に関する重要事象等"]
+    note = toc + "（継続企業の前提に関する注記）\n当社は債務超過となっており、継続企業の前提に重要な疑義を生じさせるような状況が存在しております。\n"
+    assert going_concern(note) == ["継続企業の前提に関する注記"]
+
+
+def test_risk_titles():
+    from screener.risk import title_reasons
+
+    assert title_reasons("2026年３月期決算発表の延期に関するお知らせ") == ["決算・報告書の提出の延期"]
+    assert title_reasons("特別調査委員会設置に関するお知らせ") == ["不正・不適切な会計の調査"]
+    assert title_reasons("継続企業の前提に関する注記についてのお知らせ") == ["継続企業の前提の注記・重要事象"]
+    assert title_reasons("3D Investment Partnersからの第三者委員会設置に関する書簡の受領") == []
+    assert title_reasons("決算説明会の開催に関するお知らせ") == []
+    assert title_reasons("連結子会社の債務超過の解消に関するお知らせ") == []

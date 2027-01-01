@@ -402,7 +402,7 @@ def _by_mcap(h: "Hit") -> tuple:
 
 def build(a: list[Hit], b: list[Hit], now: pd.Timestamp, day: pd.Timestamp, scanned: int, bottoms: int,
           funda: dict | None = None, news: dict | None = None, comments: dict | None = None,
-          c: list[Hit] | None = None) -> str:
+          c: list[Hit] | None = None, excluded: dict | None = None) -> str:
     a, b, c = (sorted(x or [], key=_by_mcap) for x in (a, b, c))  # どの型も時価総額の小さい順（2026/12/19 にユーザーが決めた）
     lines = [
         "# 大底の異常",
@@ -459,6 +459,7 @@ def build(a: list[Hit], b: list[Hit], now: pd.Timestamp, day: pd.Timestamp, scan
     else:
         lines.append("なし")
     lines += _each(a + b + c, day, funda or {}, news or {}, comments or {})
+    lines += _excluded_section(excluded or {})
     lines += [
         "",
         "## 条件",
@@ -479,6 +480,10 @@ def build(a: list[Hit], b: list[Hit], now: pd.Timestamp, day: pd.Timestamp, scan
         f"底 → 押し安値1 → 押し安値2 … とすべて前より高く、今もいちばん新しい押し安値を割っていない。または、押さずに戻している銘柄は、直近{HL_RUN}日続けて"
         "安値が前の日より高い（毎日切り上がっている）。陽線が出ただけ・終値で戻しただけでは入れない",
         f"- 直近60日の平均売買代金が{MIN_TURNOVER / 1e4:,.0f}万円未満の銘柄は外す",
+        "- **リスクが大きい銘柄は、型の条件に合っていても外す**（2027/1/1 にユーザーが決めた）: JPX の監理・整理銘柄、上場廃止基準の猶予期間、"
+        "改善期間（上場維持基準に合っていない）、特別注意銘柄。直近1年の開示の表題とTDnet の直近30日の表題に、継続企業の前提・債務超過・"
+        "不正や不適切な会計の調査・決算や報告書の提出の延期。いちばん新しい決算短信に、継続企業の前提に関する注記・重要事象等がある。"
+        "外した銘柄と理由は[外した銘柄](#excluded)に出す。中身は `screener/risk.py`",
         "",
         "## 見方",
         "",
@@ -491,6 +496,19 @@ def build(a: list[Hit], b: list[Hit], now: pd.Timestamp, day: pd.Timestamp, scan
         "",
     ]
     return "\n".join(lines)
+
+
+def _excluded_section(excluded: dict) -> list[str]:
+    lines = ["", '<a id="excluded"></a>', "", f"## 外した銘柄（上場廃止の心配など、リスクが大きい。{len(excluded)} 銘柄）", ""]
+    if not excluded:
+        return lines + ["なし"]
+    lines += ["型の条件には合ったが、リスクが大きいので表に入れなかった銘柄。", "",
+              "| 銘柄 | 型 | 外した理由 |", "|---|:-:|---|"]
+    for code, (hits, why) in sorted(excluded.items(), key=lambda kv: _by_mcap(kv[1][0][0])):
+        h = hits[0]
+        kinds = "・".join(dict.fromkeys(x.kind for x in hits))
+        lines.append(f"| {h.name}（{code}） | {kinds} | {'、'.join(why)} |")
+    return lines
 
 
 def _funda_line(f) -> str:
@@ -638,7 +656,23 @@ def main() -> int:
     from .core import NOT_STOCK
 
     a, b, c = ([h for h in rows if not any(w in h.name for w in NOT_STOCK)] for rows in (a, b, c))  # REIT など
-    funda, news = {}, {}
+    funda, news, disclosures = {}, {}, None
+    try:
+        from . import tdnet
+        disclosures = tdnet.load(now, log=log)
+    except Exception as e:
+        log(f"大底の異常: 開示の取得に失敗: {e}")
+    excluded: dict = {}  # 上場廃止の心配などリスクが大きいので外した銘柄 {コード: (Hit の並び, 理由)}（2027/1/1 にユーザーが決めた）
+    try:
+        from . import risk
+        bad = risk.check(sorted({h.code for h in a + b + c}), now, disclosures, log=log)
+        for h in a + b + c:
+            if h.code in bad:
+                excluded.setdefault(h.code, ([], bad[h.code]))[0].append(h)
+        a, b, c = ([h for h in rows if h.code not in bad] for rows in (a, b, c))
+        log(f"大底の異常: リスクが大きいので {len(excluded)} 銘柄を外した")
+    except Exception as e:
+        log(f"大底の異常: リスクの確認に失敗: {e}")
     try:
         from . import fundamentals as fm
         fm.MAX_FETCH_PER_RUN = max(fm.MAX_FETCH_PER_RUN, FUNDA_FETCH)
@@ -646,17 +680,13 @@ def main() -> int:
         funda = {h.code: fm.evaluate(qs[h.code], h.close) for h in a + b + c if qs.get(h.code) is not None}
     except Exception as e:  # ファンダが取れなくても一覧は出す
         log(f"大底の異常: ファンダの取得に失敗: {e}")
-    try:
-        from . import tdnet
-        disclosures = tdnet.load(now, log=log)
+    if disclosures is not None:
         news = {h.code: tdnet.classify(disclosures, h.code) for h in a + b + c}
-    except Exception as e:
-        log(f"大底の異常: 開示の取得に失敗: {e}")
     try:
         fill_size(a + b + c, share_info(sorted({h.code for h in a + b + c}), now, log=log), funda)
     except Exception as e:
         log(f"大底の異常: 株数・浮動株の取得に失敗: {e}")
-    OUT.write_text(build(a, b, now, day, len(closes), len(bottoms), funda, news, load_comments(), c), encoding="utf-8")
+    OUT.write_text(build(a, b, now, day, len(closes), len(bottoms), funda, news, load_comments(), c, excluded), encoding="utf-8")
     hist = Path("data/screener")
     hist.mkdir(parents=True, exist_ok=True)
     pd.DataFrame([{"kind": h.kind, "code": h.code, "name": h.name, "close": h.close, "ma_slope": round(h.ma_slope, 4),
