@@ -103,6 +103,7 @@ C_RANGE = 1.5  # 出来高が増えた日の値幅が、比べる期間の平均
 C_BODY = 0.02  # 出来高が増えた日の実体が株価のこの割合以下
 
 MIN_TURNOVER = 5_000_000  # 直近60日の平均売買代金（円）
+MAX_MCAP = 200e8  # 時価総額（円）がこれを超える銘柄は外す（2027/1/1 にユーザーが「200億以下で」と決めた。株数が分からない銘柄は残す）
 OUT = Path("screener/大底の異常.md")
 COMMENTS = Path("screener/大底のコメント.json")  # 銘柄ごとの手書きのファンダ分析とコメント（定期実行で Claude が書く）
 COMMENT_OLD_DAYS = 30  # これより古いコメントには「古い」と書く
@@ -492,7 +493,7 @@ def build(a: list[Hit], b: list[Hit], now: pd.Timestamp, day: pd.Timestamp, scan
         "",
         f"下げすぎていた銘柄が、直近{S_LOW_RECENT}営業日以内に底をつけ、陽線（終値 > 始値）が{S_UP_DAYS}日以上続いている。"
         f"下げすぎは、底の安値が週足13週線から{-S_GAP_W:.0%}以上下・1年の高値から{-S_GAP_H:.0%}以上下・日足25日線から{-S_GAP_D:.0%}以上下のどれか。"
-        "時価総額の小さい順（2027/1/1 にユーザーが決めた。それまでの A・B・C はやめた）。",
+        f"時価総額{MAX_MCAP / 1e8:,.0f}億円以下の小さい順（2027/1/1 にユーザーが決めた。それまでの A・B・C はやめた）。",
         "",
     ]
     lines += _s_table(a, comments) if a else ["なし"]
@@ -533,6 +534,7 @@ def build(a: list[Hit], b: list[Hit], now: pd.Timestamp, day: pd.Timestamp, scan
         f"{S_LOW_RECENT}営業日以内で、今の終値は底より上。直近{S_UP_DAYS}日が続けて陽線（終値 > 始値）。底の時点で下げすぎていた"
         f"（底の安値が、その週の週足13週線（指数平滑移動平均）から{-S_GAP_W:.0%}以上下・その前1年の高値から{-S_GAP_H:.0%}以上下・"
         f"その日の日足25日線から{-S_GAP_D:.0%}以上下のどれか）",
+        f"- 時価総額が{MAX_MCAP / 1e8:,.0f}億円を超える銘柄は外す（2027/1/1 にユーザーが決めた。株数が取れない銘柄は残す）",
         f"- 直近60日の平均売買代金が{MIN_TURNOVER / 1e4:,.0f}万円未満の銘柄は外す",
         "- **リスクが大きい銘柄は、型の条件に合っていても外す**（2027/1/1 にユーザーが決めた）: JPX の監理・整理銘柄、上場廃止基準の猶予期間、"
         "改善期間（上場維持基準に合っていない）、特別注意銘柄。直近1年の開示の表題とTDnet の直近30日の表題に、継続企業の前提・債務超過・"
@@ -740,6 +742,9 @@ def main() -> int:
         fill_size(a + b + c, share_info(sorted({h.code for h in a + b + c}), now, log=log), funda)
     except Exception as e:
         log(f"大底の異常: 株数・浮動株の取得に失敗: {e}")
+    big = {h.code for h in a + b + c if h.mcap == h.mcap and h.mcap > MAX_MCAP}  # 時価総額が大きすぎる銘柄は外す（分からない銘柄は残す）
+    a, b, c = ([h for h in rows if h.code not in big] for rows in (a, b, c))
+    log(f"大底の異常: 時価総額が{MAX_MCAP / 1e8:,.0f}億円を超える {len(big)} 銘柄を外した")
     OUT.write_text(build(a, b, now, day, len(closes), len(bottoms), funda, news, load_comments(), c, excluded), encoding="utf-8")
     hist = Path("data/screener")
     hist.mkdir(parents=True, exist_ok=True)
