@@ -511,14 +511,26 @@ def build(a: list[Hit], b: list[Hit], now: pd.Timestamp, day: pd.Timestamp, scan
           funda: dict | None = None, news: dict | None = None, comments: dict | None = None,
           c: list[Hit] | None = None, excluded: dict | None = None) -> str:
     a, b, c = (sorted(x or [], key=_by_mcap) for x in (a, b, c))  # どの型も時価総額の小さい順（2026/12/19 にユーザーが決めた）
+    b_codes = {h.code for h in b}
+    ab = [h for h in a if h.code in b_codes]  # 両方に当てはまる（A の中身で出す。陽線の連続は A の計算にも入っている）
     lines = [
         "# 大底の異常",
         "",
         f"更新: {now:%Y-%m-%d %H:%M}（日本時間）　{day:%Y-%m-%d} の終値まで。対象 {scanned:,} 銘柄のうち、下げ続けている（1年の高値から"
         f"{FROM_HIGH:.0%}以上下・60日線が下向き）のは {bottoms:,} 銘柄。そのうち、下げすぎから底を固めた（A）・戻り始めた（B）もの。",
         "",
-        "**銘柄名か「見立て」を押すと、下の[銘柄ごとのファンダとコメント](#each)に飛ぶ**。見立ては決算短信・開示を読んだコメントの評価"
+        "いちばん上の表は [A・B の両方に当てはまる銘柄](#t-ab)。**銘柄名か「見立て」を押すと、下の[銘柄ごとのファンダとコメント](#each)に飛ぶ**。見立ては決算短信・開示を読んだコメントの評価"
         "（○ 業績は崩れていない・下げすぎ／△ どちらとも／✕ 業績が悪くなっている途中。推定）。「まだ」はコメントをまだ書いていない銘柄。",
+        "",
+        '<a id="t-ab"></a>',
+        "",
+        f"## A・B の両方に当てはまる（{len(ab)} 銘柄）",
+        "",
+        "底を固めて安値が切り上がり（A）、しかも今まさに陽線が続いて戻り始めている（B）。いちばん形がそろった銘柄（2027/1/1 にユーザーが決めた）。A・B の表にも出る。",
+        "",
+    ]
+    lines += _s_table(ab, comments, lows=True) if ab else ["なし"]
+    lines += [
         "",
         '<a id="t-a"></a>',
         "",

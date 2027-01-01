@@ -471,6 +471,10 @@ def test_bottom_base_firming():
     h = bt.Hit("A", "1234", "テスト", 618.0, -0.05, -0.4, r, 0.01, 1e7)
     md = bt.build([h], [], pd.Timestamp("2027-01-04 19:00"), pd.Timestamp("2027-01-04"), 10, 5, {}, {}, {})
     assert "540→560→580" in md and "[↑ A の表へ](#t-a)" in md
+    assert "## A・B の両方に当てはまる（0 銘柄）" in md
+    md2 = bt.build([h], [bt.Hit("B", "1234", "テスト", 618.0, -0.05, -0.4, r, 0.01, 1e7)], pd.Timestamp("2027-01-04 19:00"),
+                   pd.Timestamp("2027-01-04"), 10, 5, {}, {}, {})
+    assert "## A・B の両方に当てはまる（1 銘柄）" in md2 and md2.index('id="t-ab"') < md2.index('id="t-a"')
 
 
 def test_rising_lows_geniee():
