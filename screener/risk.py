@@ -13,6 +13,7 @@
     - 継続企業の前提に関する重要事象等（注記までは行かないが、続けられるかに疑いを生む事象があると会社が書いたもの）
     - 債務超過
     - 不適切な会計・不正の調査（第三者委員会・特別調査委員会）、決算発表・有価証券報告書の提出の延期
+    - MS ワラント（行使価額修正条項付きの新株予約権・転換社債。表題になければ、第三者割当の新株予約権・転換社債の本文で行使価額の修正を探す）
   TDnet の直近30日の表題（大底の表の「開示」と同じもの）も同じ言葉で見る
 """
 from __future__ import annotations
@@ -34,6 +35,7 @@ IMPROVEMENT = JPX + "/listing/market-alerts/improvement-period/index.html"
 ALERT = JPX + "/listing/measures/alert/index.html"
 DISC = "https://www2.jpx.co.jp"
 CACHE = Path("data/screener/risk.json")
+VERSION = 2  # 外す理由を足したら上げる（保存した結果を見直す）。2 = MS ワラントを足した
 RECHECK_DAYS = 7  # 会社ごとの開示はこの日数ごとに見直す
 TITLE_DAYS = 365  # 開示の表題はこの日数（暦日）まで見る
 UA = {"User-Agent": "Mozilla/5.0"}
@@ -48,6 +50,13 @@ TITLE_WORDS = {  # 監理・整理・特別注意・上場廃止は、いまの�
     "不適切会計": "不正・不適切な会計の調査",
     "不正行為": "不正・不適切な会計の調査",
 }
+# MS ワラント（行使価額修正条項付きの新株予約権・転換社債。株価に合わせて行使価額が下がり、受けた証券会社などが行使してすぐ売るので、
+# 株が増え続けて株価を押し下げやすい。2027/1/1 にユーザーが「MS ワラントも外す」と決めた）
+MS = re.compile(r"行使価額修正条項|行使価額の修正条項|転換価額修正条項|MSワラント|ＭＳワラント|MSCB|ＭＳＣＢ|月間行使状況|大量行使")
+WARRANT = re.compile(r"第三者割当.*(新株予約権|転換社債)|(新株予約権|転換社債).*第三者割当")  # 表題に MS と書いていない発行は本文を読む
+NOT_WARRANT = ("固定", "ストックオプション", "ストック・オプション", "有償", "払込完了", "行使状況", "取得及び消却", "消却", "譲渡制限付", "訂正")
+MS_BODY = re.compile(r"行使価額修正条項付|転換価額修正条項付|行使価額[^。]{0,40}修正(される|されます|する)|修正日")
+MS_NOT = re.compile(r"修正(する)?(条項)?[^。]{0,15}(ありません|おりません|いません|されません|行いません|行われません|しない|されない|ございません)|固定行使価額")
 DELAY = re.compile(r"(決算|四半期報告|有価証券報告書|半期報告書).*(延期|延長|遅延)|(延期|延長|遅延).*(決算|有価証券報告書|半期報告書)")
 # 言葉があっても、その会社のリスクではないもの（子会社のこと・TOB・解消ずみ・株主からの書簡や提案）
 TITLE_OK = ("子会社", "公開買付け", "株式交換", "ＴＯＢ", "TOB", "解消", "解除", "書簡", "株主提案")
@@ -146,9 +155,10 @@ def disclosure_rows(code: str) -> list[dict]:
 
 
 def title_reasons(title: str) -> list[str]:
+    ms = ["MS ワラント（行使価額が下がっていく新株予約権など）"] if MS.search(title) else []
     if any(w in title for w in TITLE_OK):
-        return []
-    out = [v for k, v in TITLE_WORDS.items() if k in title]
+        return ms
+    out = ms + [v for k, v in TITLE_WORDS.items() if k in title]
     if DELAY.search(title):
         out.append("決算・報告書の提出の延期")
     return list(dict.fromkeys(out))
@@ -204,6 +214,20 @@ def company(code: str, today: pd.Timestamp, log=print) -> dict:
         for v in title_reasons(r["title"]):
             reasons.append(v)
             detail.append(f"{r['date']} {r['title'][:50]}")
+    ms = "MS ワラント（行使価額が下がっていく新株予約権など）"
+    if ms not in reasons:  # 表題に MS と書いていない第三者割当の新株予約権・転換社債は、本文の最初の数ページで行使価額の修正を探す
+        for r in rows:
+            if r["date"] >= since and WARRANT.search(r["title"]) and not any(w in r["title"] for w in NOT_WARRANT):
+                try:
+                    # 見るのは最初の「募集の概要」だけ。後ろの「ほかの調達方法を検討した」節には、選ばなかった MSCB の説明が出てくるので見ない
+                    body = re.sub(r"\s+", "", pdf_text(r["pdf"], pages=3))
+                    body = re.split(r"他の資金調達方法|資金調達方法の選択|本資金調達方法を選択した理由|募集の目的", body)[0][:3000]
+                    if re.search(r"(行使|転換)価額修正条項付", body) or (MS_BODY.search(body) and not MS_NOT.search(body)):
+                        reasons.append(ms)
+                        detail.append(f"{r['date']} {r['title'][:50]}（本文に行使価額の修正）")
+                        break
+                except Exception as e:
+                    log(f"リスク: {code} の新株予約権の開示が読めない: {e}")
     tanshin = next((r for r in rows if "決算短信" in r["title"] and not any(w in r["title"] for w in ("Summary", "英文", "訂正"))), None)
     if tanshin:
         try:
@@ -232,9 +256,9 @@ def check(codes: list[str], today: pd.Timestamp, disclosures: pd.DataFrame | Non
     cache = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     for code in codes:
         c = cache.get(code)
-        if not c or (today - pd.Timestamp(c["checked"])).days >= RECHECK_DAYS:
+        if not c or c.get("v") != VERSION or (today - pd.Timestamp(c["checked"])).days >= RECHECK_DAYS:
             try:
-                c = {"checked": f"{today:%Y-%m-%d}", **company(code, today, log=log)}
+                c = {"checked": f"{today:%Y-%m-%d}", "v": VERSION, **company(code, today, log=log)}
                 cache[code] = c
             except Exception as e:
                 log(f"リスク: {code} の開示が取れない: {e}")

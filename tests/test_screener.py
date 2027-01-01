@@ -523,3 +523,12 @@ def test_risk_titles():
     assert title_reasons("3D Investment Partnersからの第三者委員会設置に関する書簡の受領") == []
     assert title_reasons("決算説明会の開催に関するお知らせ") == []
     assert title_reasons("連結子会社の債務超過の解消に関するお知らせ") == []
+
+
+def test_risk_ms_warrant():
+    from screener.risk import title_reasons
+
+    ms = "MS ワラント（行使価額が下がっていく新株予約権など）"
+    assert title_reasons("第三者割当による第12回新株予約権（行使価額修正条項付）の発行に関するお知らせ") == [ms]
+    assert title_reasons("行使価額修正条項付新株予約権の月間行使状況に関するお知らせ") == [ms]
+    assert title_reasons("ストックオプション（新株予約権）の発行に関するお知らせ") == []
