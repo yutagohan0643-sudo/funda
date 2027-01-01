@@ -418,17 +418,36 @@ def test_ema_rebound_finds_drop_and_bounce(monkeypatch):
     assert ema_rebound(_weekly_drop_frame(drop=0.15)) is None
 
 
-def test_bottom_build_a_section(monkeypatch):
+def _oversold_frame(up_days=3, drop=0.45):
+    """横ばい → 急落 → 底 → 陽線が続く日足。"""
+    import numpy as np
+
+    days = pd.bdate_range("2025-10-01", periods=320)
+    close = np.full(len(days), 1000.0)
+    n = len(days)
+    close[n - 20:n - 10] = np.linspace(1000, 1000 * (1 - drop), 10)
+    close[n - 10:] = 1000 * (1 - drop)
+    df = pd.DataFrame({"Open": close + 2, "High": close + 5, "Low": close - 5, "Close": close, "Volume": 10000.0}, index=days)
+    for k in range(up_days):  # 最後の up_days 日を陽線に（少しずつ上げる）
+        i = n - up_days + k
+        df.iloc[i, df.columns.get_loc("Close")] = df["Close"].iloc[i - 1] + 10
+        df.iloc[i, df.columns.get_loc("Open")] = df["Close"].iloc[i - 1] + 2
+        df.iloc[i, df.columns.get_loc("High")] = df["Close"].iloc[i] + 3
+        df.iloc[i, df.columns.get_loc("Low")] = df["Close"].iloc[i - 1]
+    return df
+
+
+def test_bottom_oversold_rebound():
     from screener import bottom as bt
 
-    monkeypatch.setattr(bt, "HL_MIN", 0)
-
-    df = _weekly_drop_frame()
-    d = bt.ema_rebound(df)
-    h = bt.Hit("A", "6562", "ジーニー", float(df["Close"].iloc[-1]), -0.05, -0.4, d, 0.01, 1e7)
-    md = bt.build([h], [], pd.Timestamp("2026-12-16 19:00"), pd.Timestamp("2026-12-16"), 10, 5, {}, {}, {})
-    assert '<a id="t-a"></a>' in md and "## A. 週足の移動平均から離れすぎて戻し始めた（1 銘柄）" in md
-    assert "[6562 ジーニー](#b-6562)" in md and "A 週足の移動平均から戻し始め" in md and "[↑ A の表へ](#t-a)" in md
+    r = bt.oversold_rebound(_oversold_frame())
+    assert r is not None and r["streak"] == 3 and "1年の高値から" in r["why"]
+    assert bt.oversold_rebound(_oversold_frame(up_days=2)) is None  # 陽線が2日だけ
+    assert bt.oversold_rebound(_oversold_frame(drop=0.10)) is None  # 下げすぎていない
+    h = bt.Hit("S", "6562", "ジーニー", 600.0, -0.05, -0.4, r, 0.01, 1e7)
+    md = bt.build([h], [], pd.Timestamp("2027-01-04 19:00"), pd.Timestamp("2027-01-04"), 10, 5, {}, {}, {})
+    assert '<a id="t-s"></a>' in md and "## 下げすぎ → 底打ち → 陽線が3日連続（1 銘柄）" in md
+    assert "[6562 ジーニー](#b-6562)" in md and "[↑ 表へ](#t-s)" in md
 
 
 def test_rising_lows_geniee():
