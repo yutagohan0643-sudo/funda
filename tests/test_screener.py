@@ -551,3 +551,12 @@ def test_risk_ms_warrant():
     assert title_reasons("第三者割当による第12回新株予約権（行使価額修正条項付）の発行に関するお知らせ") == [ms]
     assert title_reasons("行使価額修正条項付新株予約権の月間行使状況に関するお知らせ") == [ms]
     assert title_reasons("ストックオプション（新株予約権）の発行に関するお知らせ") == []
+
+
+def test_risk_delay_titles():
+    from screener.risk import title_reasons
+
+    d = ["決算・報告書の提出の延期"]
+    assert title_reasons("2027年３月期第２四半期決算短信の開示の延期に関するお知らせ") == d
+    assert title_reasons("2026年８月期有価証券報告書の提出期限延長申請に係る承認のお知らせ") == d
+    assert title_reasons("【上場企業向け「決算短信英訳支援プログラム」のお知らせ】決算短信の英訳3か月無料を全上場企業に拡大") == []
