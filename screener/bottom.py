@@ -1,13 +1,13 @@
 """大底の異常：下げ続けていた銘柄に起きた「いつもと違う動き」を3つの型で探す。
 
-大底の型（2027/1/1 にユーザーが決めた。「下げすぎていた銘柄が底打ちして陽線が3日連続で出ているのが重要」。それまでの A・B・C はやめた）
-  - 下げ続けている（探す元）: 終値が1年の高値から20%以上下で、60日線が下向き
-  - 底打ち: 直近60日の安値をつけたのが直近20営業日以内で、今の終値はその安値より上
-  - 陽線の連続: 直近3日が続けて陽線（終値 > 始値）
-  - 下げすぎ（底の時点で、どれか1つ）: 底の安値が週足13週線から25%以上下・前1年の高値から40%以上下・日足25日線から20%以上下
-  - 安値の切り上げは条件にしない（陽線の連続で足りるとみる）
+大底の型（2027/1/1 にユーザーが決めた。どちらも「下げすぎていた」銘柄）
+  - 探す元: 終値が1年の高値から20%以上下で、60日線が下向き
+  - 下げすぎ（底の時点で、どれか1つ）: 底（直近60日の安値）の安値が週足13週線から25%以上下・前1年の高値から40%以上下・日足25日線から20%以上下
+  - A. 底を固めて、安値が切り上がっている: 底が直近40営業日以内で、そのあと安値の切り上げ（下の「安値の切り上げ」）
+  - B. 今まさに戻り始めて勢いがある: 底が直近20営業日以内で、直近3日が続けて陽線（終値 > 始値）
+  - 時価総額200億円以下。両方に当てはまれば両方の表に出る
 
-以下の A・B・C の説明は、2027/1/1 までの型（関数とテストだけ残してある）
+以下の A・B・C の説明は、2027/1/1 までの古い型（関数とテストだけ残してある。安値の切り上げは今の A でも使う）
 
 下げ続けている（型に共通。2027/1/1 に A・B を少し緩めた：高値から25%→20%・A の離れ30%→25%・戻し10%→8%・B の底15→20営業日・ピーク比70%→80%・中央値1.2→1.0倍）
   終値が1年の高値から20%以上下にあり、60日線が下向き（20営業日前より低い）。1年の安値の近くである必要はない
@@ -66,11 +66,12 @@ A_HISTORY_DAYS = 1100  # 52週線を落ち着かせるため、日足を約3年�
 HL_MIN = 2  # 底のあと、押し安値（いったん下げて止まった日の安値）がこの回数以上、続けて切り上がっている
 HL_RUN = 2  # または、押せずに一直線に戻している場合: 直近この日数続けて、安値が前の日より高い（2026/12/19。日本MDM のように毎日安値が上がる形も入れる。同じ日に「2日でもよい」とユーザーが決めた）
 
-# ---- 大底の型（2027/1/1 にユーザーが決めた。A・B をやめて、これ1本にした）----
-# 「下げすぎていた銘柄が底打ちして、陽線が3日連続で出ている」
+# ---- 大底の型（2027/1/1 にユーザーが決めた）----
+# A 底を固めて、安値が切り上がっている ／ B 今まさに戻り始めて勢いがある（陽線が3日連続）。どちらも「下げすぎていた」銘柄
 S_LOW_DAYS = 60  # この期間の安値を「底」とする
-S_LOW_RECENT = 20  # 底をつけたのがこの営業日数以内
-S_UP_DAYS = 3  # 直近この日数、続けて陽線（終値 > 始値）
+S_LOW_RECENT = 20  # B: 底をつけたのがこの営業日数以内
+S_UP_DAYS = 3  # B: 直近この日数、続けて陽線（終値 > 始値）
+S_BASE_RECENT = 40  # A: 底をつけたのがこの営業日数以内（底を固めるのに時間がかかるので B より長め）
 # 下げすぎ（底の時点で、どれか1つに当てはまればよい。ユーザーは「3つのどれでもよい」）
 S_GAP_W = -0.25  # 底の安値が、その週の週足13週線（指数平滑移動平均）からこの割合以上下
 S_GAP_H = -0.40  # 底の安値が、その前1年の高値からこの割合以上下
@@ -358,55 +359,81 @@ def ema_rebound(df: pd.DataFrame) -> dict | None:
                 hist_up=bool(hist.iloc[-1] > hist.iloc[-2]), macd=float(macd.iloc[-1]))
 
 
-def oversold_rebound(df: pd.DataFrame) -> dict | None:
-    """下げすぎていた銘柄が底打ちして、陽線が3日連続で出ているなら、その中身。"""
-    d = _frame(df)
-    if len(d) < YEAR:
-        return None
-    window = d.tail(S_LOW_DAYS)
-    low_day = window["Low"].idxmin()
-    low = float(window["Low"].min())
-    close = float(d["Close"].iloc[-1])
-    if window.index.get_loc(low_day) < S_LOW_DAYS - S_LOW_RECENT or not close > low:
-        return None
-    up = (d["Close"] > d["Open"]).to_numpy()
-    if not up[-S_UP_DAYS:].all():
-        return None
-    streak = 0
-    for v in up[::-1]:
-        if not v:
-            break
-        streak += 1
-    # 下げすぎ（底の時点）
+def _oversold(d: pd.DataFrame, low_day, low: float) -> dict:
+    """底の時点で下げすぎていたか（3つの物差しのどれか）。"""
     w = weekly(d.loc[:low_day])
     ema13 = w["Close"].ewm(span=A_EMA[0], adjust=False).mean()
     gap_w = low / float(ema13.iloc[-1]) - 1 if len(w) >= A_EMA[0] else float("nan")
     i = d.index.get_loc(low_day)
-    high = float(d["High"].iloc[max(0, i - YEAR):i + 1].max())
-    gap_h = low / high - 1
+    gap_h = low / float(d["High"].iloc[max(0, i - YEAR):i + 1].max()) - 1
     ma25 = d["Close"].rolling(25).mean().iloc[i]
     gap_d = low / float(ma25) - 1 if ma25 == ma25 else float("nan")
     why = [name for name, v, t in (("週足13週線から", gap_w, S_GAP_W), ("1年の高値から", gap_h, S_GAP_H), ("日足25日線から", gap_d, S_GAP_D))
            if v == v and v <= t]
-    if not why:
+    return dict(gap_w=gap_w, gap_h=gap_h, gap_d=gap_d, why="・".join(why))
+
+
+def _streak(d: pd.DataFrame) -> int:
+    n = 0
+    for v in (d["Close"] > d["Open"]).to_numpy()[::-1]:
+        if not v:
+            break
+        n += 1
+    return n
+
+
+def _common(d: pd.DataFrame, low_day, low: float) -> dict | None:
+    o = _oversold(d, low_day, low)
+    if not o["why"]:
         return None
+    close = float(d["Close"].iloc[-1])
     vol3 = float(d["Volume"].tail(S_UP_DAYS).mean())
     vol20 = float(d["Volume"].iloc[-S_UP_DAYS - 20:-S_UP_DAYS].mean())
-    return dict(bottom_day=low_day, low=low, from_bottom=close / low - 1, gap_w=gap_w, gap_h=gap_h, gap_d=gap_d,
-                why="・".join(why), streak=streak, gain3=close / float(d["Close"].iloc[-S_UP_DAYS - 1]) - 1,
-                vol_up=vol3 / vol20 if vol20 > 0 else float("nan"))
+    return dict(bottom_day=low_day, low=low, from_bottom=close / low - 1, streak=_streak(d),
+                gain3=close / float(d["Close"].iloc[-S_UP_DAYS - 1]) - 1, vol_up=vol3 / vol20 if vol20 > 0 else float("nan"), **o)
 
 
-def _s_table(rows: list[Hit], comments: dict | None = None) -> list[str]:
+def base_firming(df: pd.DataFrame) -> dict | None:
+    """A. 下げすぎていた銘柄が底を固めて、安値が切り上がっているなら、その中身。"""
+    d = _frame(df)
+    if len(d) < YEAR:
+        return None
+    window = d.tail(S_LOW_DAYS)
+    low_day, low = window["Low"].idxmin(), float(window["Low"].min())
+    if window.index.get_loc(low_day) < S_LOW_DAYS - S_BASE_RECENT or not float(d["Close"].iloc[-1]) > low:
+        return None
+    lows = rising_lows(d, low_day)
+    if lows is None:
+        return None
+    r = _common(d, low_day, low)
+    return None if r is None else {**r, "lows": lows}
+
+
+def oversold_rebound(df: pd.DataFrame) -> dict | None:
+    """B. 下げすぎていた銘柄が底打ちして、陽線が3日連続で出ているなら、その中身。"""
+    d = _frame(df)
+    if len(d) < YEAR:
+        return None
+    window = d.tail(S_LOW_DAYS)
+    low_day, low = window["Low"].idxmin(), float(window["Low"].min())
+    if window.index.get_loc(low_day) < S_LOW_DAYS - S_LOW_RECENT or not float(d["Close"].iloc[-1]) > low:
+        return None
+    if _streak(d) < S_UP_DAYS:
+        return None
+    return _common(d, low_day, low)
+
+
+def _s_table(rows: list[Hit], comments: dict | None = None, lows: bool = False) -> list[str]:
     comments = comments or {}
     pct = lambda v: "-" if v != v else f"{v:+.0%}"
-    lines = ["| 銘柄 | 見立て | 下がった背景 | " + SIZE_HEAD + " | 終値 | 陽線の連続 | 3日の騰落 | 3日の出来高（前20日比） | 底の日 | 底の安値 | 底から "
+    lines = ["| 銘柄 | 見立て | 下がった背景 | " + SIZE_HEAD + " | 終値 | " + ("安値の切り上げ（底→押し安値） | " if lows else "") + "陽線の連続 | 3日の騰落 | 3日の出来高（前20日比） | 底の日 | 底の安値 | 底から "
              "| 下げすぎ（底の時点で当てはまったもの） | 週足13週線から | 1年の高値から | 日足25日線から " + TAIL_HEAD,
-             "|---|:-:|---|" + SIZE_ALIGN + "--:|--:|--:|--:|---|--:|--:|---|--:|--:|--:|" + TAIL_ALIGN]
+             "|---|:-:|---|" + SIZE_ALIGN + "--:|" + ("---|" if lows else "") + "--:|--:|--:|---|--:|--:|---|--:|--:|--:|" + TAIL_ALIGN]
     for h in rows:
         d = h.detail
+        lw = f"{_lows_text(d['lows'], d['low'])} | " if lows else ""
         vu = "-" if d["vol_up"] != d["vol_up"] else f"{d['vol_up']:.1f}倍"
-        lines.append(f"| {_name_cells(h, comments)} | {_why(comments.get(h.code))} | {_size_cells(h)} | {h.close:,.0f} | {d['streak']}日 | {d['gain3']:+.1%} | {vu} "
+        lines.append(f"| {_name_cells(h, comments)} | {_why(comments.get(h.code))} | {_size_cells(h)} | {h.close:,.0f} | {lw}{d['streak']}日 | {d['gain3']:+.1%} | {vu} "
                      f"| {d['bottom_day']:%m/%d} | {d['low']:,.0f} | {d['from_bottom']:+.1%} | {d['why']} | {pct(d['gap_w'])} | {pct(d['gap_h'])} "
                      f"| {pct(d['gap_d'])} | {_tail_cells(h)} |")
     return lines
@@ -482,23 +509,35 @@ def build(a: list[Hit], b: list[Hit], now: pd.Timestamp, day: pd.Timestamp, scan
         "# 大底の異常",
         "",
         f"更新: {now:%Y-%m-%d %H:%M}（日本時間）　{day:%Y-%m-%d} の終値まで。対象 {scanned:,} 銘柄のうち、下げ続けている（1年の高値から"
-        f"{FROM_HIGH:.0%}以上下・60日線が下向き）のは {bottoms:,} 銘柄。そのうち、下げすぎから底打ちして陽線が{S_UP_DAYS}日続いているもの。",
+        f"{FROM_HIGH:.0%}以上下・60日線が下向き）のは {bottoms:,} 銘柄。そのうち、下げすぎから底を固めた（A）・戻り始めた（B）もの。",
         "",
         "**銘柄名か「見立て」を押すと、下の[銘柄ごとのファンダとコメント](#each)に飛ぶ**。見立ては決算短信・開示を読んだコメントの評価"
         "（○ 業績は崩れていない・下げすぎ／△ どちらとも／✕ 業績が悪くなっている途中。推定）。「まだ」はコメントをまだ書いていない銘柄。",
         "",
-        '<a id="t-s"></a>',
+        '<a id="t-a"></a>',
         "",
-        f"## 下げすぎ → 底打ち → 陽線が{S_UP_DAYS}日連続（{len(a)} 銘柄）",
+        f"## A. 底を固めて、安値が切り上がっている（{len(a)} 銘柄）",
         "",
-        f"下げすぎていた銘柄が、直近{S_LOW_RECENT}営業日以内に底をつけ、陽線（終値 > 始値）が{S_UP_DAYS}日以上続いている。"
-        f"下げすぎは、底の安値が週足13週線から{-S_GAP_W:.0%}以上下・1年の高値から{-S_GAP_H:.0%}以上下・日足25日線から{-S_GAP_D:.0%}以上下のどれか。"
-        f"時価総額{MAX_MCAP / 1e8:,.0f}億円以下の小さい順（2027/1/1 にユーザーが決めた。それまでの A・B・C はやめた）。",
+        f"下げすぎていた銘柄が、直近{S_BASE_RECENT}営業日以内に底をつけ、そのあと押し安値が前より高く続いている（今もいちばん新しい押し安値を割っていない）。"
+        "押し目で陰線が出ても残る。",
         "",
     ]
-    lines += _s_table(a, comments) if a else ["なし"]
-    if b:  # 2027/1/1 にやめた B（テストなどで渡されたときだけ出す）
-        lines += ["", '<a id="t-b"></a>', "", f"## B. 売り枯れからの底打ち（{len(b)} 銘柄）", ""] + _b_table(b, comments)
+    lines += _s_table(a, comments, lows=True) if a else ["なし"]
+    lines += [
+        "",
+        '<a id="t-b"></a>',
+        "",
+        f"## B. 今まさに戻り始めて勢いがある（陽線が{S_UP_DAYS}日連続。{len(b)} 銘柄）",
+        "",
+        f"下げすぎていた銘柄が、直近{S_LOW_RECENT}営業日以内に底をつけ、陽線（終値 > 始値）が{S_UP_DAYS}日以上続いている。陰線が1本出ると外れる。",
+        "",
+    ]
+    lines += _s_table(b, comments) if b else ["なし"]
+    lines += [
+        "",
+        f"A・B とも、下げすぎは「底の安値が週足13週線から{-S_GAP_W:.0%}以上下・1年の高値から{-S_GAP_H:.0%}以上下・日足25日線から{-S_GAP_D:.0%}以上下」のどれか。"
+        f"時価総額{MAX_MCAP / 1e8:,.0f}億円以下の小さい順（2027/1/1 にユーザーが決めた）。両方に当てはまる銘柄は両方の表に出る。",
+    ]
     if c:  # C は 2027/1/1 にやめた（テストなどで渡されたときだけ出す）
         lines += [
             "",
@@ -530,10 +569,11 @@ def build(a: list[Hit], b: list[Hit], now: pd.Timestamp, day: pd.Timestamp, scan
         "",
         f"- **下げ続けている**: 終値が1年の高値から{FROM_HIGH:.0%}以上下で、{MA_DAYS}日線が{MA_SLOPE_DAYS}営業日前より低い（下向き）。"
         "1年の安値の近くである必要はない",
-        f"- **下げすぎ → 底打ち → 陽線の連続**（2027/1/1 にユーザーが決めた。A・B・C はやめた）: 直近{S_LOW_DAYS}日の安値（底）をつけたのが直近"
-        f"{S_LOW_RECENT}営業日以内で、今の終値は底より上。直近{S_UP_DAYS}日が続けて陽線（終値 > 始値）。底の時点で下げすぎていた"
-        f"（底の安値が、その週の週足13週線（指数平滑移動平均）から{-S_GAP_W:.0%}以上下・その前1年の高値から{-S_GAP_H:.0%}以上下・"
-        f"その日の日足25日線から{-S_GAP_D:.0%}以上下のどれか）",
+        f"- **下げすぎ（A・B 共通）**: 直近{S_LOW_DAYS}日の安値を底とし、底の安値が、その週の週足13週線（指数平滑移動平均）から{-S_GAP_W:.0%}以上下・"
+        f"その前1年の高値から{-S_GAP_H:.0%}以上下・その日の日足25日線から{-S_GAP_D:.0%}以上下のどれか。今の終値は底より上",
+        f"- **A. 底を固めて、安値が切り上がっている**: 底が直近{S_BASE_RECENT}営業日以内。底のあと、日足の押し安値（前の日より安値が下がり、次の日は割らなかった日の安値）が"
+        f"{HL_MIN}回以上、底 → 押し安値1 → 押し安値2 … とすべて前より高く、今もいちばん新しい押し安値を割っていない。または、押さずに戻している銘柄は直近{HL_RUN}日続けて安値が前の日より高い",
+        f"- **B. 今まさに戻り始めて勢いがある**: 底が直近{S_LOW_RECENT}営業日以内で、直近{S_UP_DAYS}日が続けて陽線（終値 > 始値）",
         f"- 時価総額が{MAX_MCAP / 1e8:,.0f}億円を超える銘柄は外す（2027/1/1 にユーザーが決めた。株数が取れない銘柄は残す）",
         f"- 直近60日の平均売買代金が{MIN_TURNOVER / 1e4:,.0f}万円未満の銘柄は外す",
         "- **リスクが大きい銘柄は、型の条件に合っていても外す**（2027/1/1 にユーザーが決めた）: JPX の監理・整理銘柄、上場廃止基準の猶予期間、"
@@ -626,7 +666,7 @@ def _each(hits: list[Hit], day: pd.Timestamp, funda: dict, news: dict, comments:
     lines = ["", '<a id="each"></a>', "", "## 銘柄ごとのファンダとコメント", "",
              "**ファンダ（自動）**は Yahoo Finance の四半期決算から毎日計算（小型株は誤りや遅れがあり得る）。**開示（自動）**は直近30日の TDnet の表題から。"
              "**コメント**は決算短信・開示を読んで書いたファンダ分析と見立て（推定）。新しく出た銘柄のコメントは、次にコメントを書くときに足す。", ""]
-    label = {"S": "下げすぎ → 底打ち → 陽線の連続", "A": "A 週足の移動平均から戻し始め", "B": "B 底打ち", "C": "C 出来高だけ急増"}
+    label = {"A": "A 底を固めて安値が切り上がっている", "B": "B 戻り始め（陽線の連続）", "C": "C 出来高だけ急増"}
     kinds: dict[str, list[str]] = {}
     for h in hits:
         kinds.setdefault(h.code, []).append(h.kind)
@@ -653,7 +693,7 @@ def _each(hits: list[Hit], day: pd.Timestamp, funda: dict, news: dict, comments:
         else:
             lines.append("- コメント：まだ")
         lines.append("")
-        lines.append("・".join(("[↑ 表へ](#t-s)" if k == "S" else f"[↑ {k} の表へ](#t-{k.lower()})") for k in kinds[h.code]))
+        lines.append("・".join(f"[↑ {k} の表へ](#t-{k.lower()})" for k in kinds[h.code]))
         lines.append("")
     return lines
 
@@ -701,7 +741,7 @@ def main() -> int:
         turnover = float((df["Close"] * df["Volume"]).tail(60).mean())
         if turnover < MIN_TURNOVER:
             continue
-        for kind, fn, out in (("S", oversold_rebound, a),):  # 2027/1/1 に A・B・C をやめて、これ1本にした（ユーザーが決めた）
+        for kind, fn, out in (("A", base_firming, a), ("B", oversold_rebound, b)):  # 2027/1/1 にユーザーが決めた A・B
             d = fn(df)
             if d:
                 out.append(Hit(kind, code, df.attrs.get("name", code), float(df["Close"].iloc[-1]), *bottoms[code], d,
@@ -757,7 +797,7 @@ def main() -> int:
                          if isinstance(v, list) else round(v, 4))
                       for k, v in h.detail.items()}}
                   for h in a + b + c]).to_csv(hist / f"bottom_{day:%Y%m%d}.csv", index=False)
-    log(f"大底の異常: 下げすぎ → 底打ち → 陽線の連続 {len(a)} 銘柄 → {OUT}")
+    log(f"大底の異常: A 底を固めて安値が切り上がっている {len(a)} 銘柄・B 戻り始め（陽線の連続） {len(b)} 銘柄 → {OUT}")
     return 0
 
 

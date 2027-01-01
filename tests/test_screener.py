@@ -444,10 +444,33 @@ def test_bottom_oversold_rebound():
     assert r is not None and r["streak"] == 3 and "1年の高値から" in r["why"]
     assert bt.oversold_rebound(_oversold_frame(up_days=2)) is None  # 陽線が2日だけ
     assert bt.oversold_rebound(_oversold_frame(drop=0.10)) is None  # 下げすぎていない
-    h = bt.Hit("S", "6562", "ジーニー", 600.0, -0.05, -0.4, r, 0.01, 1e7)
+    h = bt.Hit("B", "6562", "ジーニー", 600.0, -0.05, -0.4, r, 0.01, 1e7)
+    md = bt.build([], [h], pd.Timestamp("2027-01-04 19:00"), pd.Timestamp("2027-01-04"), 10, 5, {}, {}, {})
+    assert '<a id="t-b"></a>' in md and "## B. 今まさに戻り始めて勢いがある（陽線が3日連続。1 銘柄）" in md
+    assert "[6562 ジーニー](#b-6562)" in md and "[↑ B の表へ](#t-b)" in md
+    assert "## A. 底を固めて、安値が切り上がっている（0 銘柄）" in md
+
+
+def test_bottom_base_firming():
+    from screener import bottom as bt
+
+    df = _oversold_frame(up_days=0)
+    n = len(df)
+    # 底のあと、押し安値が 560 → 580 と切り上がる（陰線もまじる）
+    lows = [550, 570, 560, 590, 580, 600, 610]
+    for k, v in enumerate(lows):
+        i = n - len(lows) + k
+        df.iloc[i, df.columns.get_loc("Low")] = v
+        df.iloc[i, df.columns.get_loc("Close")] = v + 8
+        df.iloc[i, df.columns.get_loc("Open")] = v + 10  # 陰線
+        df.iloc[i, df.columns.get_loc("High")] = v + 15
+    df.iloc[n - 8, df.columns.get_loc("Low")] = 540  # 底
+    r = bt.base_firming(df)
+    assert r is not None and [v for _, v in r["lows"]][:2] == [560.0, 580.0] and r["streak"] == 0
+    assert bt.oversold_rebound(df) is None  # 陽線は続いていないので B には入らない
+    h = bt.Hit("A", "1234", "テスト", 618.0, -0.05, -0.4, r, 0.01, 1e7)
     md = bt.build([h], [], pd.Timestamp("2027-01-04 19:00"), pd.Timestamp("2027-01-04"), 10, 5, {}, {}, {})
-    assert '<a id="t-s"></a>' in md and "## 下げすぎ → 底打ち → 陽線が3日連続（1 銘柄）" in md
-    assert "[6562 ジーニー](#b-6562)" in md and "[↑ 表へ](#t-s)" in md
+    assert "540→560→580" in md and "[↑ A の表へ](#t-a)" in md
 
 
 def test_rising_lows_geniee():
