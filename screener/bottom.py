@@ -140,7 +140,9 @@ def _oku(v: float) -> str:
 
 
 def _shares_text(v: float) -> str:
-    return "-" if v != v else (f"{v / 1e8:,.2f}億株" if v >= 1e8 else f"{v / 1e4:,.0f}万株")
+    if v != v:
+        return "-"
+    return f"{v / 1e8:,.2f}億株" if v >= 1e8 else f"{v / 1e4:,.0f}万株" if v >= 1e5 else f"{v / 1e4:,.1f}万株" if v >= 1e4 else f"{v:,.0f}株"
 
 
 def _size_cells(h: "Hit") -> str:
