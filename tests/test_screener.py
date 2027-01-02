@@ -470,7 +470,7 @@ def test_bottom_base_firming():
     assert bt.oversold_rebound(df) is None  # 陽線は続いていないので B には入らない
     h = bt.Hit("A", "1234", "テスト", 618.0, -0.05, -0.4, r, 0.01, 1e7)
     md = bt.build([h], [], pd.Timestamp("2027-01-04 19:00"), pd.Timestamp("2027-01-04"), 10, 5, {}, {}, {})
-    assert "540→560→580" in md and "[↑ A の表へ](#t-a)" in md
+    assert "出来高（直近3営業日。古い→新しい）" in md and "[↑ A の表へ](#t-a)" in md
     assert "## A・B の両方に当てはまる（0 銘柄）" in md
     md2 = bt.build([h], [bt.Hit("B", "1234", "テスト", 618.0, -0.05, -0.4, r, 0.01, 1e7)], pd.Timestamp("2027-01-04 19:00"),
                    pd.Timestamp("2027-01-04"), 10, 5, {}, {}, {})

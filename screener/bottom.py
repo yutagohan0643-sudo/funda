@@ -392,7 +392,7 @@ def _common(d: pd.DataFrame, low_day, low: float) -> dict | None:
     close = float(d["Close"].iloc[-1])
     vol3 = float(d["Volume"].tail(S_UP_DAYS).mean())
     vol20 = float(d["Volume"].iloc[-S_UP_DAYS - 20:-S_UP_DAYS].mean())
-    return dict(bottom_day=low_day, low=low, from_bottom=close / low - 1, streak=_streak(d),
+    return dict(bottom_day=low_day, low=low, from_bottom=close / low - 1, streak=_streak(d), vols3=[float(v) for v in d["Volume"].tail(3)],
                 gain3=close / float(d["Close"].iloc[-S_UP_DAYS - 1]) - 1, vol_up=vol3 / vol20 if vol20 > 0 else float("nan"), **o)
 
 
@@ -429,18 +429,16 @@ def oversold_rebound(df: pd.DataFrame) -> dict | None:
 
 
 def _s_table(rows: list[Hit], comments: dict | None = None, lows: bool = False) -> list[str]:
+    """A・B の表。列は 2027/1/2 にユーザーが決めた：発行株式数・直近3営業日の出来高・陽線の連続・底からの上昇率（浮動株などはやめた）。"""
     comments = comments or {}
-    pct = lambda v: "-" if v != v else f"{v:+.0%}"
-    lines = ["| 銘柄 | 見立て | 下がった背景 | " + SIZE_HEAD + " | 終値 | " + ("安値の切り上げ（底→押し安値） | " if lows else "") + "陽線の連続 | 3日の騰落 | 3日の出来高（前20日比） | 底の日 | 底の安値 | 底から "
-             "| 下げすぎ（底の時点で当てはまったもの） | 週足13週線から（★ は −35% より深い） | 1年の高値から | 日足25日線から " + TAIL_HEAD,
-             "|---|:-:|---|" + SIZE_ALIGN + "--:|" + ("---|" if lows else "") + "--:|--:|--:|---|--:|--:|---|--:|--:|--:|" + TAIL_ALIGN]
+    lines = ["| 銘柄 | 見立て | 下がった背景 | 時価総額 | 発行株式数 | 出来高（直近3営業日。古い→新しい） | 陽線の連続 | 底から |",
+             "|---|:-:|---|--:|--:|---|--:|--:|"]
     for h in rows:
         d = h.detail
-        lw = f"{_lows_text(d['lows'], d['low'])} | " if lows else ""
-        vu = "-" if d["vol_up"] != d["vol_up"] else f"{d['vol_up']:.1f}倍"
-        lines.append(f"| {_name_cells(h, comments)} | {_why(comments.get(h.code))} | {_size_cells(h)} | {h.close:,.0f} | {lw}{d['streak']}日 | {d['gain3']:+.1%} | {vu} "
-                     f"| {d['bottom_day']:%m/%d} | {d['low']:,.0f} | {d['from_bottom']:+.1%} | {d['why']} | {('★ **' + pct(d['gap_w']) + '**') if d['gap_w'] <= S_GAP_DEEP else pct(d['gap_w'])} | {pct(d['gap_h'])} "
-                     f"| {pct(d['gap_d'])} | {_tail_cells(h)} |")
+        vols = " → ".join(_shares_text(v) for v in d.get("vols3", [])) or "-"
+        star = " ★" if d["gap_w"] == d["gap_w"] and d["gap_w"] <= S_GAP_DEEP else ""
+        lines.append(f"| {_name_cells(h, comments).replace(') | [', ')' + star + ' | [', 1)} | {_why(comments.get(h.code))} | {_oku(h.mcap)} "
+                     f"| {_shares_text(h.shares)} | {vols} | {d['streak']}日 | {d['from_bottom']:+.1%} |")
     return lines
 
 
@@ -525,7 +523,7 @@ def build(a: list[Hit], b: list[Hit], now: pd.Timestamp, day: pd.Timestamp, scan
         "",
         f"## A・B の両方に当てはまる（{len(ab)} 銘柄）",
         "",
-        "底を固めて安値が切り上がり（A）、しかも今まさに陽線が続いて戻り始めている（B）。いちばん形がそろった銘柄（2027/1/1 にユーザーが決めた）。A・B の表にも出る。",
+        "★ は週足13週線から −35% より深く下げていた銘柄。底を固めて安値が切り上がり（A）、しかも今まさに陽線が続いて戻り始めている（B）。いちばん形がそろった銘柄（2027/1/1 にユーザーが決めた）。A・B の表にも出る。",
         "",
     ]
     lines += _s_table(ab, comments, lows=True) if ab else ["なし"]
