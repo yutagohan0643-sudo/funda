@@ -809,7 +809,7 @@ def main() -> int:
                    "float_ratio": round(h.float_shares / h.shares, 4) if h.shares > 0 and h.float_shares == h.float_shares else None,
                    "volume": _round(h.vol), "volume20": _round(h.vol20),
                    **{k: (v.date() if isinstance(v, pd.Timestamp) else v if isinstance(v, (str, bool)) else _lows_text(v)
-                         if isinstance(v, list) else round(v, 4))
+                         if k == "lows" else "→".join(f"{x:.0f}" for x in v) if isinstance(v, list) else round(v, 4))
                       for k, v in h.detail.items()}}
                   for h in a + b + c]).to_csv(hist / f"bottom_{day:%Y%m%d}.csv", index=False)
     log(f"大底の異常: A 底を固めて安値が切り上がっている {len(a)} 銘柄・B 戻り始め（陽線の連続） {len(b)} 銘柄 → {OUT}")
