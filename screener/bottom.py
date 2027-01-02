@@ -385,6 +385,15 @@ def _streak(d: pd.DataFrame) -> int:
     return n
 
 
+def _path(d: pd.DataFrame, low_day, low: float, most: int = 10) -> list[float]:
+    """底の安値から今までの終値の推移（2027/1/2 にユーザーが「底からの株価の推移も」と決めた）。長いときは間を飛ばして most 個まで（最後は必ず今日）。"""
+    c = [float(v) for v in d.loc[low_day:, "Close"].iloc[1:]]
+    if len(c) > most - 1:
+        step = len(c) / (most - 1)
+        c = [c[min(len(c) - 1, round((i + 1) * step) - 1)] for i in range(most - 1)]
+    return [low] + c
+
+
 def _common(d: pd.DataFrame, low_day, low: float) -> dict | None:
     o = _oversold(d, low_day, low)
     if not (o["gap_w"] == o["gap_w"] and o["gap_w"] <= S_GAP_W):  # 週足13週線から離れていることが必須
@@ -392,7 +401,7 @@ def _common(d: pd.DataFrame, low_day, low: float) -> dict | None:
     close = float(d["Close"].iloc[-1])
     vol3 = float(d["Volume"].tail(S_UP_DAYS).mean())
     vol20 = float(d["Volume"].iloc[-S_UP_DAYS - 20:-S_UP_DAYS].mean())
-    return dict(bottom_day=low_day, low=low, from_bottom=close / low - 1, streak=_streak(d), vols3=[float(v) for v in d["Volume"].tail(3)],
+    return dict(bottom_day=low_day, low=low, from_bottom=close / low - 1, streak=_streak(d), vols3=[float(v) for v in d["Volume"].tail(3)], path=_path(d, low_day, low),
                 gain3=close / float(d["Close"].iloc[-S_UP_DAYS - 1]) - 1, vol_up=vol3 / vol20 if vol20 > 0 else float("nan"), **o)
 
 
@@ -431,14 +440,14 @@ def oversold_rebound(df: pd.DataFrame) -> dict | None:
 def _s_table(rows: list[Hit], comments: dict | None = None, lows: bool = False) -> list[str]:
     """A・B の表。列は 2027/1/2 にユーザーが決めた：発行株式数・直近3営業日の出来高・陽線の連続・底からの上昇率（浮動株などはやめた）。"""
     comments = comments or {}
-    lines = ["| 銘柄 | 見立て | 下がった背景 | 時価総額 | 発行株式数 | 出来高（直近3営業日。古い→新しい） | 陽線の連続 | 底から |",
-             "|---|:-:|---|--:|--:|---|--:|--:|"]
+    lines = ["| 銘柄 | 見立て | 下がった背景 | 時価総額 | 発行株式数 | 出来高（直近3営業日。古い→新しい） | 陽線の連続 | 底から | 底からの株価（底の安値→終値。長いと間を飛ばす） |",
+             "|---|:-:|---|--:|--:|---|--:|--:|---|"]
     for h in rows:
         d = h.detail
         vols = " → ".join(_shares_text(v) for v in d.get("vols3", [])) or "-"
         star = " ★" if d["gap_w"] == d["gap_w"] and d["gap_w"] <= S_GAP_DEEP else ""
         lines.append(f"| {_name_cells(h, comments).replace(') | [', ')' + star + ' | [', 1)} | {_why(comments.get(h.code))} | {_oku(h.mcap)} "
-                     f"| {_shares_text(h.shares)} | {vols} | {d['streak']}日 | {d['from_bottom']:+.1%} |")
+                     f"| {_shares_text(h.shares)} | {vols} | {d['streak']}日 | {d['from_bottom']:+.1%} | {"→".join(f"{v:,.0f}" for v in d.get("path", [])) or "-"} |")
     return lines
 
 
