@@ -442,14 +442,14 @@ def oversold_rebound(df: pd.DataFrame) -> dict | None:
 def _s_table(rows: list[Hit], comments: dict | None = None, lows: bool = False) -> list[str]:
     """A・B の表。列は 2027/1/2 にユーザーが決めた：発行株式数・直近3営業日の出来高・陽線の連続・底からの上昇率（浮動株などはやめた）。"""
     comments = comments or {}
-    lines = ["| 銘柄 | 見立て | 下がった背景 | 時価総額 | 発行株式数 | 出来高（直近3営業日。古い→新しい） | 陽線の連続 | 底から | 底からの株価（底の安値→終値。長いと間を飛ばす） |",
-             "|---|:-:|---|--:|--:|---|--:|--:|---|"]
+    lines = ["| 銘柄 | 見立て | 下がった背景 | 時価総額 | 発行株式数 | 出来高（直近3営業日。古い→新しい） | 信用買残（株数・上場株数の何%） | 陽線の連続 | 底から | 底からの株価（底の安値→終値。長いと間を飛ばす） |",
+             "|---|:-:|---|--:|--:|---|--:|--:|--:|---|"]
     for h in rows:
         d = h.detail
         vols = " → ".join(_shares_text(v) for v in d.get("vols3", [])) or "-"
         star = " ★" if d["gap_w"] == d["gap_w"] and d["gap_w"] <= S_GAP_DEEP else ""
         lines.append(f"| {_name_cells(h, comments).replace(') | [', ')' + star + ' | [', 1)} | {_why(comments.get(h.code))} | {_oku(h.mcap)} "
-                     f"| {_shares_text(h.shares)} | {vols} | {d['streak']}日 | {d['from_bottom']:+.1%} | {"→".join(f"{v:,.0f}" for v in d.get("path", [])) or "-"} |")
+                     f"| {_shares_text(h.shares)} | {vols} | {_shares_text(d.get("buy", float("nan")))}（{_ratio(h.buy_ratio)}） | {d['streak']}日 | {d['from_bottom']:+.1%} | {"→".join(f"{v:,.0f}" for v in d.get("path", [])) or "-"} |")
     return lines
 
 
@@ -770,6 +770,7 @@ def main() -> int:
         for kind, fn, out in (("A", base_firming, a), ("B", oversold_rebound, b)):  # 2027/1/1 にユーザーが決めた A・B
             d = fn(df)
             if d:
+                d["buy"] = float(uni.loc[code, "buy"]) if "buy" in uni.columns else float("nan")  # 信用買残（株。JPX の週の信用残）
                 out.append(Hit(kind, code, df.attrs.get("name", code), float(df["Close"].iloc[-1]), *bottoms[code], d,
                                float(uni.loc[code, "buy_ratio"]), turnover, **volumes(df)))
     jp = names.get([h.code for h in a + b + c], log=log)
